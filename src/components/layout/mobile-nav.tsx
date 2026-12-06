@@ -1,0 +1,36 @@
+"use client";
+
+import { useState } from "react";
+import { Menu } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { Logo } from "./logo";
+import { SidebarNav } from "./sidebar-nav";
+
+export function MobileNav() {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Open navigation">
+          <Menu />
+        </Button>
+      </DialogTrigger>
+      <DialogContent side="left" className="gap-0 p-0">
+        <DialogTitle className="sr-only">Navigation</DialogTitle>
+        <DialogDescription className="sr-only">Primary application navigation</DialogDescription>
+        <div className="flex h-14 items-center border-b px-5">
+          <Logo />
+        </div>
+        <SidebarNav onNavigate={() => setOpen(false)} />
+      </DialogContent>
+    </Dialog>
+  );
+}

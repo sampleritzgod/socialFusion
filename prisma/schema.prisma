@@ -1,0 +1,287 @@
+// SocialFusion — initial schema (Phase 1 foundation).
+// Connection URL lives in prisma.config.ts (Prisma 7), not here.
+// Tenant isolation: every organization-owned model carries `organizationId`
+// and is always queried together with it (see src/lib/tenant.ts).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────── Enums ─────────────
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  EDITOR
+  VIEWER
+}
+
+enum Platform {
+  YOUTUBE
+  INSTAGRAM
+  FACEBOOK
+  LINKEDIN
+  X
+}
+
+/// LIVE = real OAuth connection. DEMO = explicitly simulated; never publishes.
+enum ConnectionMode {
+  LIVE
+  DEMO
+}
+
+enum SocialAccountStatus {
+  ACTIVE
+  REAUTH_REQUIRED
+  REVOKED
+  DISABLED
+}
+
+enum PostStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  SCHEDULED
+  PUBLISHING
+  PUBLISHED
+  PARTIALLY_FAILED
+  FAILED
+  CANCELLED
+}
+
+enum PostTargetStatus {
+  QUEUED
+  PUBLISHING
+  PUBLISHED
+  /// Simulated by a DEMO account. Must never be displayed as PUBLISHED.
+  DEMO_PUBLISHED
+  FAILED
+  CANCELLED
+}
+
+enum MediaType {
+  IMAGE
+  VIDEO
+}
+
+enum ApprovalDecision {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// ───────────── Identity & tenancy ─────────────
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  image         String?
+  /// bcrypt hash. Null for users who only use an external identity provider.
+  passwordHash  String?
+  emailVerified DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  memberships        OrganizationMember[]
+  createdPosts       Post[]               @relation("PostAuthor")
+  uploadedMedia      Media[]
+  approvalsRequested Approval[]           @relation("ApprovalRequester")
+  approvalsReviewed  Approval[]           @relation("ApprovalReviewer")
+  connectedAccounts  SocialAccount[]
+}
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members         OrganizationMember[]
+  socialAccounts  SocialAccount[]
+  posts           Post[]
+  postTargets     PostTarget[]
+  media           Media[]
+  approvals       Approval[]
+  analytics       AnalyticsSnapshot[]
+}
+
+model OrganizationMember {
+  id             String   @id @default(cuid())
+  organizationId String
+  userId         String
+  role           OrgRole  @default(EDITOR)
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+}
+
+// ───────────── Social connections ─────────────
+
+model SocialAccount {
+  id             String              @id @default(cuid())
+  organizationId String
+  platform       Platform
+  mode           ConnectionMode      @default(LIVE)
+  /// The platform's own identifier (YouTube channel id, IG business id, ...).
+  /// Deliberately separate from our internal `id`.
+  platformAccountId String
+  handle         String?
+  displayName    String
+  avatarUrl      String?
+  status         SocialAccountStatus @default(ACTIVE)
+  scopes         String[]
+  connectedById  String?
+
+  // OAuth credentials. These columns store ENCRYPTED payloads only (to be
+  // implemented before real OAuth). They are never selected by default
+  // helpers and must never be serialised to clients. DEMO accounts: null.
+  accessTokenEnc   String?
+  refreshTokenEnc  String?
+  tokenExpiresAt   DateTime?
+  encryptionKeyVersion Int?
+
+  lastError String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  connectedBy  User?               @relation(fields: [connectedById], references: [id], onDelete: SetNull)
+  targets      PostTarget[]
+  analytics    AnalyticsSnapshot[]
+
+  @@unique([organizationId, platform, platformAccountId])
+  @@unique([organizationId, id])
+  @@index([organizationId, status])
+}
+
+// ───────────── Content ─────────────
+
+model Post {
+  id             String     @id @default(cuid())
+  organizationId String
+  authorId       String
+  title          String?
+  content        String
+  status         PostStatus @default(DRAFT)
+  /// UTC. Required once status is SCHEDULED (enforced in service layer).
+  scheduledAt    DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  author       User         @relation("PostAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  targets      PostTarget[]
+  media        Media[]
+  approvals    Approval[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, status, scheduledAt])
+  @@index([organizationId, scheduledAt])
+}
+
+model PostTarget {
+  id             String           @id @default(cuid())
+  organizationId String
+  postId         String
+  socialAccountId String
+  /// Optional per-platform text override.
+  contentOverride String?
+  status         PostTargetStatus @default(QUEUED)
+  /// Platform-issued ids/URLs. Stay null for DEMO_PUBLISHED targets.
+  platformPostId String?
+  platformPostUrl String?
+  publishedAt    DateTime?
+  errorMessage   String?
+  attemptCount   Int              @default(0)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  // Composite relations guarantee the post and account belong to the same org.
+  post          Post          @relation(fields: [organizationId, postId], references: [organizationId, id], onDelete: Cascade)
+  socialAccount SocialAccount @relation(fields: [organizationId, socialAccountId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([postId, socialAccountId])
+  @@index([organizationId, status])
+  @@index([socialAccountId])
+}
+
+model Media {
+  id             String    @id @default(cuid())
+  organizationId String
+  uploadedById   String?
+  /// Cloudinary identifiers (storage is integration-ready, not wired yet).
+  publicId       String    @unique
+  url            String
+  type           MediaType
+  mimeType       String
+  bytes          Int
+  width          Int?
+  height         Int?
+  durationSec    Float?
+  name           String
+  tags           String[]
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  uploadedBy   User?        @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  posts        Post[]
+
+  @@index([organizationId, createdAt])
+}
+
+model Approval {
+  id             String           @id @default(cuid())
+  organizationId String
+  postId         String
+  requestedById  String
+  reviewerId     String?
+  decision       ApprovalDecision @default(PENDING)
+  comment        String?
+  decidedAt      DateTime?
+  createdAt      DateTime         @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  post         Post         @relation(fields: [organizationId, postId], references: [organizationId, id], onDelete: Cascade)
+  requestedBy  User         @relation("ApprovalRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+  reviewer     User?        @relation("ApprovalReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, decision])
+  @@index([postId])
+}
+
+// ───────────── Analytics ─────────────
+
+/// Daily account-level metrics (per-post metrics are a later addition).
+/// Rows from DEMO accounts are distinguishable via the account's `mode`.
+model AnalyticsSnapshot {
+  id              String   @id @default(cuid())
+  organizationId  String
+  socialAccountId String
+  /// Calendar date (UTC) the metrics describe.
+  date            DateTime @db.Date
+  followers       Int?
+  impressions     Int?
+  engagements     Int?
+  clicks          Int?
+  metrics         Json?
+  createdAt       DateTime @default(now())
+
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  socialAccount SocialAccount @relation(fields: [organizationId, socialAccountId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([socialAccountId, date])
+  @@index([organizationId, date])
+}
