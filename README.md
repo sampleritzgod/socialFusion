@@ -2,7 +2,7 @@
 
 A unified social media management SaaS: manage YouTube, Instagram, Facebook Pages, LinkedIn and X from one workspace — content creation, scheduling, approvals, calendar and analytics.
 
-> **Status: Phase 1 — foundation only.** The app shell, design system, database schema and Auth.js wiring exist. There is **no** social OAuth, publishing, scheduling worker, sign-in UI or analytics yet. Nothing in the UI pretends otherwise.
+> **Status: Phase 1b — authentication and workspaces.** Registration, login, protected dashboard, workspace creation/switching and role checks are implemented. There is **no** social OAuth, publishing, scheduling worker or analytics yet. Nothing in the UI pretends otherwise.
 
 ## Principles
 - Official platform APIs only; no scraping or restriction bypassing.
@@ -29,9 +29,9 @@ Local database with Docker (optional):
 POSTGRES_USER=socialfusion POSTGRES_PASSWORD=<choose-one> docker compose up -d
 # DATABASE_URL="postgresql://socialfusion:<choose-one>@localhost:5432/socialfusion?schema=public"
 ```
-Create the tables (the repo ships the schema, not migrations yet):
+Create the tables (migration SQL in prisma/migrations was generated offline and has not yet been run against a live database by the authors of this phase):
 ```bash
-npm run db:migrate -- --name init   # creates prisma/migrations; commit the result
+npm run db:deploy                   # applies the committed init migration
 ```
 
 ## Commands
@@ -43,7 +43,9 @@ npm run db:migrate -- --name init   # creates prisma/migrations; commit the resu
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run db:generate` | Regenerate Prisma client |
 | `npm run db:migrate` | Create/apply dev migrations |
+| `npm run db:deploy` | Apply committed migrations |
 | `npm run db:studio` | Prisma Studio |
+| `npm test` | Vitest unit tests |
 
 ## Structure
 ```

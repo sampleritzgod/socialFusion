@@ -2,7 +2,7 @@ import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { getDb } from "@/lib/db";
 import { loginSchema } from "@/schemas/auth";
-import { verifyPassword } from "@/services/auth/password";
+import { burnPasswordCheck, verifyPassword } from "@/services/auth/password";
 
 /**
  * Auth.js v5 with the Credentials provider. Credentials auth requires JWT
@@ -20,7 +20,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         if (!parsed.success) return null;
 
         const user = await getDb().user.findUnique({ where: { email: parsed.data.email } });
-        if (!user?.passwordHash) return null;
+        if (!user?.passwordHash) {
+          await burnPasswordCheck(parsed.data.password);
+          return null;
+        }
 
         const ok = await verifyPassword(parsed.data.password, user.passwordHash);
         if (!ok) return null;

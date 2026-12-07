@@ -1,22 +1,22 @@
-import { Sidebar } from "@/components/layout/sidebar";
-import { Topbar } from "@/components/layout/topbar";
+import { Suspense } from "react";
+import { AppShell } from "@/components/layout/app-shell";
+import { Skeleton } from "@/components/ui/skeleton";
+
+function ShellSkeleton() {
+  return (
+    <div className="flex h-dvh" aria-busy="true" aria-label="Loading">
+      <Skeleton className="hidden w-64 rounded-none lg:block" />
+      <div className="flex-1">
+        <Skeleton className="h-14 rounded-none" />
+      </div>
+    </div>
+  );
+}
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex h-dvh overflow-hidden">
-      <a
-        href="#main"
-        className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-primary-foreground"
-      >
-        Skip to content
-      </a>
-      <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar />
-        <main id="main" className="flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-6xl p-4 sm:p-6 lg:p-8">{children}</div>
-        </main>
-      </div>
-    </div>
+    <Suspense fallback={<ShellSkeleton />}>
+      <AppShell>{children}</AppShell>
+    </Suspense>
   );
 }

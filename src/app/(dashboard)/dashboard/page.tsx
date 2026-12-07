@@ -1,4 +1,6 @@
 import { CalendarClock, CheckCircle2, FileText, Link2, Plug, ShieldCheck } from "lucide-react";
+import { Suspense } from "react";
+import { WorkspaceBanner } from "@/features/workspace/workspace-banner";
 import { PageHeader } from "@/components/shared/page-header";
 import { StatCard } from "@/components/shared/stat-card";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -20,6 +22,10 @@ export default function DashboardPage() {
           </Button>
         }
       />
+
+      <Suspense fallback={<div className="mb-6 h-5" />}>
+        <WorkspaceBanner />
+      </Suspense>
 
       <section aria-label="Key metrics" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard title="Connected accounts" value={null} icon={Link2} hint="Available after accounts are connected" />
