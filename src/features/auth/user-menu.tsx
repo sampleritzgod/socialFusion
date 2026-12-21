@@ -1,5 +1,6 @@
 "use client";
 
+import { useTransition } from "react";
 import { LogOut } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,8 @@ function initials(name: string | null, email: string) {
 }
 
 export function UserMenu({ name, email }: { name: string | null; email: string }) {
+  const [pending, startTransition] = useTransition();
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -36,14 +39,18 @@ export function UserMenu({ name, email }: { name: string | null; email: string }
           <span className="truncate font-normal">{email}</span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <form action={logoutAction}>
-          <DropdownMenuItem asChild>
-            <button type="submit" className="w-full">
-              <LogOut className="size-4" aria-hidden />
-              Sign out
-            </button>
-          </DropdownMenuItem>
-        </form>
+        <DropdownMenuItem
+          disabled={pending}
+          onSelect={(e) => {
+            e.preventDefault();
+            startTransition(() => {
+              void logoutAction();
+            });
+          }}
+        >
+          <LogOut className="size-4" aria-hidden />
+          {pending ? "Signing out…" : "Sign out"}
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

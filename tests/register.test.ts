@@ -47,9 +47,53 @@ describe("registerUser", () => {
     expect(state.orgCreate.mock.calls[0][0].data.members.create.role).toBe("OWNER");
   });
 
-  it("maps a unique-constraint race to EmailTakenError", async () => {
+  it("normalizes email and name when called directly", async () => {
+    state.userFindUnique.mockResolvedValue(null);
+    state.userCreate.mockResolvedValue({ id: "u2" });
+    state.orgCreate.mockResolvedValue({ id: "o2", name: "x", slug: "x" });
+
+    await registerUser({ name: "  Ada Lovelace  ", email: "  ADA@Example.COM ", password: "correct-horse-battery" });
+
+    expect(state.userFindUnique).toHaveBeenCalledWith({
+      where: { email: "ada@example.com" },
+      select: { id: true },
+    });
+    expect(state.userCreate.mock.calls[0][0].data.email).toBe("ada@example.com");
+    expect(state.userCreate.mock.calls[0][0].data.name).toBe("Ada Lovelace");
+    expect(state.orgCreate.mock.calls[0][0].data.name).toBe("Ada Lovelace's workspace");
+  });
+
+  it("maps a unique-constraint race on email to EmailTakenError", async () => {
     state.userFindUnique.mockResolvedValue(null);
     state.transaction.mockRejectedValueOnce(Object.assign(new Error("dup"), { code: "P2002" }));
     await expect(registerUser(input)).rejects.toBeInstanceOf(EmailTakenError);
+  });
+
+  it("does not misclassify a slug P2002 collision as EmailTakenError", async () => {
+    state.userFindUnique.mockResolvedValue(null);
+    const slugCollision = Object.assign(new Error("slug dup"), {
+      code: "P2002",
+      meta: { target: ["slug"] },
+    });
+    state.transaction.mockRejectedValueOnce(slugCollision);
+    await expect(registerUser(input)).rejects.toBe(slugCollision);
+  });
+
+  it("does not misclassify a Prisma 7 adapter slug constraint error as EmailTakenError", async () => {
+    state.userFindUnique.mockResolvedValue(null);
+    const slugCollision = Object.assign(new Error("slug dup"), {
+      code: "P2002",
+      meta: { driverAdapterError: { cause: { constraint: { fields: ["slug"] } } } },
+    });
+    state.transaction.mockRejectedValueOnce(slugCollision);
+    await expect(registerUser(input)).rejects.toBe(slugCollision);
+  });
+
+  it("propagates transaction failures without returning a partial result", async () => {
+    state.userFindUnique.mockResolvedValue(null);
+    state.userCreate.mockResolvedValue({ id: "u3" });
+    const boom = new Error("org insert failed");
+    state.orgCreate.mockRejectedValueOnce(boom);
+    await expect(registerUser(input)).rejects.toBe(boom);
   });
 });

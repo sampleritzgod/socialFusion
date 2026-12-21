@@ -17,6 +17,32 @@ describe("auth schemas", () => {
   it("rejects invalid email", () => {
     expect(registerSchema.safeParse({ name: "Ada", email: "nope", password: "longenough1" }).success).toBe(false);
   });
+
+  it("rejects missing required fields on register", () => {
+    expect(registerSchema.safeParse({ email: "a@b.co", password: "longenough1" }).success).toBe(false);
+    expect(registerSchema.safeParse({ name: "Ada", password: "longenough1" }).success).toBe(false);
+    expect(registerSchema.safeParse({ name: "Ada", email: "a@b.co" }).success).toBe(false);
+    expect(registerSchema.safeParse({ name: "   ", email: "", password: "" }).success).toBe(false);
+  });
+
+  it("enforces password bounds on register (10..128 chars)", () => {
+    expect(registerSchema.safeParse({ name: "Ada", email: "a@b.co", password: "123456789" }).success).toBe(false);
+    expect(registerSchema.safeParse({ name: "Ada", email: "a@b.co", password: "1234567890" }).success).toBe(true);
+    expect(registerSchema.safeParse({ name: "Ada", email: "a@b.co", password: "x".repeat(129) }).success).toBe(false);
+  });
+
+  it("trims name and normalizes email on valid registration", () => {
+    const parsed = registerSchema.parse({
+      name: "  Ada Lovelace  ",
+      email: "  ADA@Example.COM  ",
+      password: "correct-horse-battery",
+    });
+    expect(parsed).toEqual({
+      name: "Ada Lovelace",
+      email: "ada@example.com",
+      password: "correct-horse-battery",
+    });
+  });
 });
 
 describe("workspace schema", () => {

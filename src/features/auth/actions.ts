@@ -1,8 +1,10 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { z } from "zod";
 import { AuthError } from "next-auth";
 import { signIn, signOut } from "@/auth";
+import { ACTIVE_ORG_COOKIE } from "@/lib/dal";
 import { loginSchema, registerSchema } from "@/schemas/auth";
 import { EmailTakenError, registerUser } from "@/services/auth/register";
 import type { FormState } from "@/types/form";
@@ -52,7 +54,10 @@ export async function registerAction(_prev: FormState, formData: FormData): Prom
     if (err instanceof EmailTakenError) {
       return { fieldErrors: { email: ["An account with this email already exists."] }, values };
     }
-    console.error("registerUser failed", err);
+    console.error("registerUser failed", {
+      name: err instanceof Error ? err.name : "UnknownError",
+      code: typeof err === "object" && err !== null && "code" in err ? err.code : undefined,
+    });
     return { message: "We couldn't create your account. Please try again.", values };
   }
 
@@ -72,5 +77,6 @@ export async function registerAction(_prev: FormState, formData: FormData): Prom
 }
 
 export async function logoutAction() {
+  (await cookies()).delete(ACTIVE_ORG_COOKIE);
   await signOut({ redirectTo: "/login" });
 }
