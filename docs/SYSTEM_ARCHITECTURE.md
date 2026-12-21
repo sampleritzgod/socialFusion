@@ -1,221 +1,165 @@
 # SocialFusion — System Architecture
 
-Status: Draft v0.1 · Style: **modular monolith** (one Next.js app + one worker process, shared codebase). No microservices.
+**Status:** Aligned Draft v0.2 (21 Dec 2026) · **Style:** **modular monolith** (single Next.js 16 repository; no microservices).
 
-## 1. High-Level Architecture
+This document separates what is **currently implemented on `main`** from **planned MVP components** and **conditional/deferred infrastructure**.
 
+## 1. Current Implemented Architecture (Phase 1b on `main`)
 ```mermaid
 flowchart LR
-  U[Browser] -->|HTTPS| W[Next.js App<br/>UI + Route Handlers]
-  W --> PG[(PostgreSQL)]
-  W --> R[(Redis)]
-  W -->|signed upload params| CL[Cloudinary]
-  U -->|direct upload| CL
-  R --> WK[Worker process<br/>BullMQ consumers]
-  WK --> PG
-  WK --> AD{Platform Adapters}
-  AD --> YT[YouTube API]
-  AD --> META[Meta Graph API<br/>FB + IG]
-  AD --> LI[LinkedIn API]
-  AD --> X[X API]
-  AD --> DEMO[DemoAdapter]
-  W -. OAuth redirect .-> YT & META & LI & X
+  U[Browser] -->|HTTP/HTTPS| N[Next.js 16 App Router<br/>UI, Server Actions, Route Handlers]
+  N --> P[src/proxy.ts<br/>Optimistic cookie check + no-store]
+  N --> A[Auth.js v5<br/>Credentials + JWT cookie]
+  N --> D[DAL + RBAC<br/>src/lib/dal.ts, permissions.ts]
+  N --> S[Domain Services<br/>src/services/auth, workspace]
+  S --> PR[Prisma 7 + @prisma/adapter-pg]
+  PR --> PG[(PostgreSQL 16<br/>Docker Compose local dev)]
 ```
 
-Two deployable processes from one repo:
-1. **web** — `next start` (UI, REST API, OAuth callbacks).
-2. **worker** — `tsx src/worker/index.ts` (BullMQ workers + repeatable schedulers).
+What actually exists today:
+- One Next.js 16 App Router application (`npm run dev` / `next start`).
+- Route Handlers: `GET /api/health` (liveness only), `GET|POST /api/auth/[...nextauth]`.
+- Server Actions: auth (`loginAction`, `registerAction`, `logoutAction`) and workspace (`createWorkspaceAction`, `switchWorkspaceAction`).
+- PostgreSQL 16 via Docker Compose + Prisma 7 (`prisma.config.ts` loads `.env` locally via `process.loadEnvFile`).
+- **Not implemented yet:** separate worker process, Redis/BullMQ queue, Cloudinary uploads, REST `/api/v1/*` handlers, social OAuth callbacks, `DemoAdapter`, composer/approval/scheduling services.
 
-Both import the same `src/server/*` modules (services, adapters, db). Cron-like work uses BullMQ repeatable jobs — no separate scheduler.
+## 2. Planned Target MVP Architecture (Not Yet Implemented)
+```mermaid
+flowchart LR
+  U[Browser] -->|HTTPS| W[Next.js 16 App<br/>UI, Server Actions, Route Handlers]
+  W --> PG[(PostgreSQL 16<br/>Source of truth)]
+  W --> AD{Platform Adapter Registry}
+  AD --> DEMO[DemoAdapter<br/>Guaranteed MVP path]
+  AD -. conditional .-> LIVE[1 Live Official API Adapter<br/>Only after proof of access]
+  PG --> SCH[DB-backed Scheduler or<br/>Optional Worker Process]
+  R[(Redis + BullMQ<br/>Conditional only)] -. if justified .-> SCH
+  CL[Cloudinary<br/>Optional media storage] -. if configured .-> W
+```
 
-## 2. Proposed Technology Decisions
-| Concern | Choice | Notes |
+- **PostgreSQL remains the source of truth** for schedules, post states, target outcomes, and attempt history.
+- **Redis + BullMQ** and a separate persistent `worker` process are **conditional additions**: adopt them only if the chosen workflow and hosting runtime support and justify a persistent worker. Otherwise, document and use a database-backed scheduler rather than pretending an ephemeral request handler is a durable worker.
+- **Cloudinary** is **optional** and not yet integrated; early media references work with metadata/fixtures.
+
+## 3. Technology Stack & Decisions
+| Concern | Actual Choice (`main`) | Status |
 |---|---|---|
-| Framework | Next.js App Router, TypeScript strict | Server Components for reads; Route Handlers for REST API |
-| UI | Tailwind + shadcn/ui, Recharts | |
-| DB | PostgreSQL + Prisma | Proposal said MongoDB; relational fits multi-tenancy, FK integrity and reporting (**decision to confirm**) |
-| Auth | Auth.js (database sessions, Credentials + Google) | See risk R-6 |
-| Queue | Redis + BullMQ | Delayed jobs, retries, rate limiters |
-| Media | Cloudinary (signed direct uploads) | |
-| Validation | Zod (shared by UI forms and API) | |
-| Logging | pino | |
-| Tests | Vitest (unit/integration), Playwright (E2E), MSW for platform mocking | |
-| Tooling | pnpm, ESLint, Prettier, Husky + lint-staged, GitHub Actions, Docker Compose (dev) | |
+| Framework | Next.js 16.4.6 App Router, React 19.3.0, TypeScript strict | Implemented |
+| Styling / UI | Tailwind CSS 4.3.3, Radix/shadcn-style primitives, Lucide, Recharts | Implemented (no charts wired yet) |
+| Forms & Validation | React Hook Form, Zod 4 | Implemented |
+| Database & ORM | PostgreSQL 16 + Prisma 7.10.1 (`@prisma/adapter-pg`) | Implemented & verified (Step 1) |
+| Authentication | Auth.js v5 (`next-auth@5.0.0-beta.32`), **Credentials + JWT sessions** (7-day `maxAge`), `bcryptjs` (cost 12) | Implemented & verified (Step 2) |
+| Testing | Vitest 5 (unit + PostgreSQL integration via `socialfusion_test`) | Implemented & verified (7 files / 52 tests) |
+| Package Manager & Lint | npm, ESLint 9 | Implemented |
+| Queue / Worker | Redis + BullMQ | **Conditional / Not implemented** |
+| Media Storage | Cloudinary | **Optional / Not implemented** |
+| Structured Logging / E2E | `pino`, Playwright, MSW | **Optional / Not configured** |
 
-## 3. Proposed Folder Structure
-```
+## 4. Actual Repository Structure (`main`)
+```text
 Major-Project/
-├─ docs/
 ├─ prisma/
-│  ├─ schema.prisma
-│  ├─ migrations/
-│  └─ seed.ts
+│  ├─ schema.prisma              # 9 implemented models, 8 enums
+│  └─ migrations/                # 20261207000000_init (applied & verified)
+├─ prisma.config.ts              # Prisma 7 datasource config + local .env loader
 ├─ src/
-│  ├─ app/                         # Next.js App Router
-│  │  ├─ (marketing)/              # landing, pricing, privacy, terms
-│  │  ├─ (auth)/                   # login, register, verify, reset, accept-invite
-│  │  ├─ (app)/w/[workspaceSlug]/  # authenticated, tenant-scoped UI
-│  │  │  ├─ dashboard/ calendar/ posts/ composer/ media/
-│  │  │  ├─ accounts/ analytics/ team/ settings/ notifications/
-│  │  └─ api/
-│  │     ├─ auth/[...nextauth]/
-│  │     ├─ v1/                    # REST API (see API_DESIGN.md)
-│  │     └─ oauth/[platform]/{start,callback}/
-│  ├─ components/
-│  │  ├─ ui/                       # shadcn/ui primitives
-│  │  └─ features/                 # composer, calendar, accounts, ...
-│  ├─ server/                      # NEVER imported from client components
-│  │  ├─ modules/
-│  │  │  ├─ auth/  workspaces/  members/  invitations/
-│  │  │  ├─ social-accounts/  posts/  approvals/  media/
-│  │  │  ├─ analytics/  notifications/  audit/
-│  │  │  └─ <module>/{service.ts, repo.ts, schema.ts, policy.ts}
-│  │  ├─ platforms/                # integration layer (§7)
-│  │  │  ├─ types.ts  registry.ts  errors.ts  rate-limits.ts
-│  │  │  └─ youtube/ linkedin/ meta/ x/ demo/
-│  │  ├─ queue/                    # queue defs, job payload schemas, producers
-│  │  ├─ security/                 # crypto.ts, rbac.ts, csrf, rate-limit
-│  │  ├─ db/                       # prisma client, tenant-scoped helpers
-│  │  ├─ http/                     # route wrapper, error mapper, pagination
-│  │  └─ config/env.ts             # Zod-validated env
-│  ├─ worker/
-│  │  ├─ index.ts
-│  │  └─ processors/ publish-post, refresh-token, sync-analytics, sweep-due-posts, cleanup
-│  ├─ lib/                         # client-safe utils, shared Zod schemas, constants
-│  └─ hooks/
-├─ tests/{unit,integration,e2e,fixtures}/
-├─ docker-compose.yml
-├─ .env.example
-└─ .github/workflows/ci.yml
+│  ├─ app/
+│  │  ├─ (auth)/                 # /login, /register
+│  │  ├─ (dashboard)/            # AppShell + /dashboard placeholder
+│  │  └─ api/                    # /api/auth/[...nextauth], /api/health
+│  ├─ components/                # ui/, layout/, shared/
+│  ├─ features/                  # auth/, workspace/ (+ empty stubs for future modules)
+│  ├─ services/                  # auth/, workspace/ (server-only business logic)
+│  ├─ schemas/                   # Zod schemas (auth, workspace)
+│  ├─ lib/                       # db.ts, dal.ts, permissions.ts, validation.ts, utils.ts
+│  ├─ config/                    # env.ts (lazy Zod validation), site.ts, navigation.ts
+│  ├─ types/                     # form.ts, next-auth.d.ts
+│  ├─ proxy.ts                   # Optimistic cookie check + Cache-Control no-store
+│  └─ generated/prisma/          # Git-ignored Prisma 7 generated client
+├─ tests/                        # Vitest unit + PostgreSQL integration tests
+├─ docs/                         # Project documentation
+├─ docker-compose.yml            # Local PostgreSQL 16 service
+└─ .env.example
 ```
-Enforced with ESLint `no-restricted-imports`: `src/components` and `src/app/**/page|layout client` cannot import `src/server/**`.
 
-## 4. Frontend Architecture
-- **Rendering:** Server Components fetch data via module services directly (no HTTP hop); Client Components only for interactivity (composer, calendar DnD, charts).
-- **Mutations:** REST route handlers (`/api/v1`) are the public contract (also testable with Playwright/API tests). Client uses TanStack Query for caching/optimistic updates.
-- **State:** server state in TanStack Query; local UI state via React state; composer draft state via `react-hook-form` + Zod.
-- **Tenant routing:** `/w/[workspaceSlug]/...`; layout resolves workspace + membership once and passes role via context for UI gating (UI gating is cosmetic; server always enforces).
-- **Design system:** shadcn/ui, light/dark, responsive, accessible components.
-- **Secrets:** only `NEXT_PUBLIC_*` vars reach the client; env module separates `serverEnv` vs `clientEnv`. OAuth client secrets, encryption keys never in client bundles.
-- **Upload flow:** client asks `/api/v1/media/upload-signature`, uploads directly to Cloudinary, then registers the asset (server verifies via Cloudinary Admin API/webhook before trusting).
+## 5. Layering & Security Boundaries
+Request flow: **Route Handler / Server Action → Auth/Tenant/Permission Guard (`src/lib/dal.ts`, `src/lib/permissions.ts`) → Zod Validation (`src/schemas/*`) → Domain Service (`src/services/*`) → Prisma / Adapter**.
 
-## 5. Backend Architecture
-Layered per module: **Route handler → (auth/tenant/RBAC guard) → Zod validation → service → repo (Prisma) / adapters / queue**.
+- **Client/Server boundary:** `import "server-only"` protects `src/auth.ts`, `src/lib/db.ts`, `src/lib/dal.ts`, `src/config/env.ts`, `src/services/auth/*`, and `src/services/workspace/workspace-service.ts`.
+- **Rendering:** Server Components handle read-first screens behind `<Suspense>` (Cache Components enabled); Client Components handle interactivity (forms, menus, dialogs).
+- **Sessions & Cookies:** Auth.js v5 Credentials provider **requires JWT sessions** (database sessions are not supported for Credentials in Auth.js). `session.maxAge` is 7 days (`604800`s). Auth.js sets `HttpOnly`, `SameSite=Lax`, `Path=/`, and adds `Secure` + `__Secure-` prefix automatically on HTTPS. `getCurrentUser()` re-reads `User` from PostgreSQL on each request so deleted users immediately lose access.
+- **Organization Membership & Roles:** Organization roles are **not** stored in the JWT. They are re-read from `OrganizationMember` in PostgreSQL. Roles are `OWNER`, `ADMIN`, `EDITOR`, `VIEWER`. **`Approver` is a permission capability (`post:approve` on `OWNER` and `ADMIN`), not a stored role.**
+- **Active Workspace Cookie:** `sf_active_org` is an untrusted UI preference only; membership must always be verified server-side.
+- **Secrets & Tokens:** Only `NEXT_PUBLIC_*` vars are exposed to clients. Encrypted token columns (`accessTokenEnc`, `refreshTokenEnc`, `encryptionKeyVersion`) are nullable placeholders reserved for future live OAuth (AES-256-GCM encryption helper not implemented yet). Never log raw errors, passwords, tokens, or secrets.
+- **Pending hardening:** Rate limiting on auth endpoints and full hostile-ID cross-tenant integration tests on `main` are still pending.
 
-- **Route wrapper** `withApi({ auth, permission, schema })` performs: session lookup → workspace membership lookup → `can(role, permission)` → body/query parse → standard error envelope → request-id logging.
-- **Policies:** `rbac.ts` holds the permission matrix (single source of truth, unit-tested).
-- **Services** contain business rules (state machine for posts, approval rules, quota checks). Services accept a `Ctx { userId, workspaceId, role }` and never trust IDs from the client without scoping by `workspaceId`.
-- **Errors:** typed `AppError(code, httpStatus, details)`; mapped to RFC 7807-style JSON.
-- **Rate limiting:** Redis sliding-window on auth, invite, publish-now, OAuth start.
-- **Security headers:** CSP, HSTS, X-Content-Type-Options, frame-ancestors via `next.config`/middleware.
-- **Token encryption:** AES-256-GCM envelope: per-record random 12-byte IV, `keyVersion` stored, master key(s) from env (`TOKEN_ENC_KEYS` JSON map) enabling rotation; AAD = `socialAccountId`. Decrypt only inside worker/adapters; selects exclude token columns by default (Prisma `omit`).
+## 6. Multi-Tenant Isolation Model
+Model: **shared PostgreSQL database, shared schema, `organizationId` discriminator** (implemented models: `Organization`, `OrganizationMember`).
 
-## 6. Database Architecture (summary; details in DATABASE_DESIGN.md)
-- Single PostgreSQL database, shared schema, `workspaceId` on every tenant-owned table.
-- Defense in depth: (1) scoped repo helpers, (2) composite FKs including `workspaceId`, (3) optional Postgres RLS as hardening (post-MVP, see decision D-4), (4) cross-tenant integration tests.
-- Prisma migrations in CI; seed script for demo data.
+Defense in depth:
+1. Server-side session & membership resolution via `src/lib/dal.ts`.
+2. Centralized RBAC matrix in `src/lib/permissions.ts`.
+3. Composite foreign keys in `prisma/schema.prisma` (`(organizationId, postId)`, `(organizationId, socialAccountId)`) ensuring `PostTarget`, `Approval`, and `AnalyticsSnapshot` cannot reference another organization's rows.
+4. Planned hostile-ID cross-tenant integration tests across every feature module before release.
+5. PostgreSQL RLS is **deferred** as optional post-MVP hardening.
 
-## 7. Social Platform Integration Architecture
-
-### 7.1 Adapter interface
+## 7. Planned Publishing Adapter & Demo Mode Architecture (Not Yet Implemented)
 ```ts
+// Planned interface contract (not yet created in src/)
 interface PlatformAdapter {
   platform: Platform;
-  capabilities: { text: boolean; images: number; video: boolean; carousel: boolean;
-                  maxTextLength: number; nativeScheduling: boolean };
-  buildAuthUrl(state: string, pkce?: Pkce): string;
-  exchangeCode(code: string, pkce?: string): Promise<TokenSet & AccountProfile[]>;
-  refreshToken(acct: DecryptedAccount): Promise<TokenSet>;
-  revoke(acct: DecryptedAccount): Promise<void>;
-  validate(draft: PlatformDraft): ValidationIssue[];       // pure, used by UI & server
-  publish(acct: DecryptedAccount, draft: PlatformDraft, idempotencyKey: string): Promise<PublishResult>;
-  fetchMetrics?(acct: DecryptedAccount, refs: string[]): Promise<Metrics[]>;
+  capabilities: {
+    text: boolean;
+    images: number;
+    video: boolean;
+    carousel: boolean;
+    maxTextLength: number;
+    nativeScheduling: boolean;
+  };
+  validate(draft: PlatformDraft): ValidationIssue[];
+  publish(account: AccountContext, draft: PlatformDraft, idempotencyKey: string): Promise<PublishResult>;
+  // Optional OAuth methods implemented only if a live provider is added:
+  // buildAuthUrl?, exchangeCode?, refreshToken?, revoke?
 }
 ```
-`registry.ts` returns the adapter by `(platform, account.mode)`: `mode=DEMO` always resolves to `DemoAdapter`. Real adapters never fall back silently to demo.
 
-### 7.2 Error taxonomy (drives retry behavior)
-`TRANSIENT` (network, 5xx → retry w/ backoff) · `RATE_LIMITED` (honor `Retry-After`, delay job) · `QUOTA_EXCEEDED` (fail, "retry after reset") · `AUTH_EXPIRED` (try refresh once, else mark REAUTH_REQUIRED) · `PERMISSION_DENIED` / `CONTENT_REJECTED` / `INVALID_MEDIA` (permanent fail, show message) · `UNKNOWN`.
+- **Mode isolation:** `SocialAccount.mode = DEMO` resolves exclusively to `DemoAdapter`. `LIVE` resolves exclusively to its real adapter. **Never silently fall back from `LIVE` to `DEMO`.**
+- **Demo Mode invariant:** `DemoAdapter` persists target status as `DEMO_PUBLISHED` (never `PUBLISHED`), stores no real `platformPostId` or `platformPostUrl`, and always displays **“Demo — not published”**.
+- **Error taxonomy (planned):** `TRANSIENT` (bounded exponential backoff retry), `RATE_LIMITED` (honor `Retry-After`), `QUOTA_EXCEEDED` (surface reset guidance), `AUTH_EXPIRED` (refresh once if supported, else `REAUTH_REQUIRED`), `PERMISSION_DENIED` / `CONTENT_REJECTED` / `INVALID_MEDIA` (permanent fail), `UNKNOWN` (manual review; never blindly retry uncertain live publishes).
+- **Scheduling reliability (planned):** store UTC instant + IANA timezone; atomic target claim (`QUEUED → PUBLISHING`); deterministic idempotency keys; persist attempt history (`PublishAttempt` model planned). If Redis/BullMQ is added later, include a PostgreSQL-backed sweeper so queue loss never loses schedules.
 
-### 7.3 OAuth flow
-1. `GET /api/oauth/:platform/start` (needs `accounts:connect`) → creates `OAuthState` row (random state, userId, workspaceId, PKCE verifier, expiry 10 min) → redirect.
-2. Provider redirects to `/api/oauth/:platform/callback` → state looked up & consumed (single use), verified against session user → code exchanged server-side → profile(s) fetched (e.g. list of FB Pages, IG business accounts) → user picks accounts to connect (when multiple) → tokens encrypted and upserted by `(workspaceId, platform, externalId)`.
-3. Redirect URI allow-list per environment; secrets only in server env.
-
-### 7.4 Demo Mode
-- `SocialAccount.mode = DEMO` (chosen at connect time via "Connect demo account"; only if `DEMO_MODE_ALLOWED=true`).
-- `DemoAdapter.publish` validates like the real adapter, writes the request payload to `PostTarget.demoPayload`, returns `{ status: 'DEMO_PUBLISHED', externalId: null, externalUrl: null }`.
-- Target status `DEMO_PUBLISHED` is a **distinct** terminal state; UI shows a "Demo" badge, dashboards count it separately, and it can't be confused with `PUBLISHED`.
-- Mode is immutable after creation (to switch to live, connect the real account).
-
-## 8. Background Worker Architecture
-```mermaid
-sequenceDiagram
-  participant API
-  participant DB
-  participant Q as BullMQ
-  participant WK as Worker
-  participant PL as Platform
-  API->>DB: Post→SCHEDULED, targets→QUEUED
-  API->>Q: add publish-target {targetId} delay=scheduledAt-now, jobId=targetId
-  Q->>WK: job due
-  WK->>DB: atomic claim: UPDATE ... SET status=PUBLISHING WHERE id=? AND status=QUEUED
-  WK->>PL: publish(idempotencyKey=targetId:attempt-independent)
-  PL-->>WK: result / error
-  WK->>DB: PUBLISHED(+externalId) | FAILED(+error) | retry
-  WK->>DB: recompute Post aggregate status, create Notification
-```
-
-**Queues:** `publish` (per-platform concurrency + limiter), `token-refresh`, `analytics-sync`, `maintenance`.
-
-**Reliability rules**
-- DB is the source of truth; Redis loss must not lose schedules → **sweeper** (repeatable every minute) re-enqueues `SCHEDULED/QUEUED` targets that are due or whose job is missing (deterministic `jobId = targetId` prevents duplicates).
-- Atomic claim prevents two workers publishing the same target; stuck `PUBLISHING` rows older than a timeout are reconciled (check platform for the post when API allows; otherwise mark `NEEDS_REVIEW` — never auto-republish blindly).
-- Retries: exponential backoff, max 5 attempts, only for TRANSIENT/RATE_LIMITED.
-- `PublishAttempt` rows record every attempt (status, error code, sanitized response, duration).
-- Rescheduling/cancel removes the delayed job and updates DB in one service call.
-- Token refresh: repeatable job refreshes tokens expiring within 24 h; publish also refreshes lazily.
-- Graceful shutdown on SIGTERM; health heartbeat key in Redis.
-- Large video uploads: stream from Cloudinary URL to platform with resumable uploads (YouTube); job lock extended while uploading.
-
-## 9. Security Summary
-| Threat | Control |
-|---|---|
-| Token theft from DB | AES-256-GCM, key versions, tokens omitted from default queries |
-| Secret leakage | Zod env split, CI secret scan, no secrets in logs |
-| CSRF / OAuth CSRF | SameSite cookies + origin check; single-use `state` bound to user+workspace; PKCE |
-| IDOR / cross-tenant | Workspace-scoped repos, membership check on every request, tests |
-| Privilege escalation | Central permission matrix; owner-only actions; last-owner protection |
-| Injection/XSS | Prisma parameterization, Zod, React escaping, CSP |
-| Abuse | Rate limits, upload size/type limits, invite expiry |
-| Webhook spoofing | Signature verification (Cloudinary, Meta) |
-
-## 10. Technical Risks & Unresolved Decisions
-
-### Risks
-| ID | Risk | Likelihood/Impact | Mitigation |
-|---|---|---|---|
-| R-1 | Meta App Review / Business Verification delays → no live IG/FB for outside users | High / High | Develop with app-role test users in Dev mode; Demo Mode; start review submissions early (needs privacy policy URL, screencasts, deletion callback) |
-| R-2 | X posting requires paid tier | Certain / Med | X = Demo-only unless funded; adapter still built against official spec |
-| R-3 | YouTube: unverified API projects' uploads locked private; quota costs for uploads high | High / Med | Document; apply for audit if needed; demo with private uploads |
-| R-4 | LinkedIn company pages need partner approval | High / Low | Personal profiles only in MVP |
-| R-5 | Scope too large for a semester | High / High | Strict MVP cut list; vertical slices; LinkedIn+Demo first |
-| R-6 | Auth.js + Credentials provider requires JWT sessions (DB sessions not supported for Credentials) | Med / Med | Decision D-1 |
-| R-7 | Duplicate/lost posts on worker crash | Med / High | Idempotency, atomic claim, sweeper, `NEEDS_REVIEW` state |
-| R-8 | Hosting: worker needs a long-running process (not Vercel serverless) | High / Med | Render/Railway/Fly for web+worker, or Docker on a VPS; managed Postgres (Neon/Supabase) and Redis (Upstash — verify BullMQ compatibility/command limits) |
-| R-9 | Platform API/policy drift (proposal facts may be outdated) | Med / Med | Verify docs at implementation time; capability flags in adapters |
-| R-10 | Time zones/DST in scheduling | Med / Med | Store UTC + IANA tz of the author; display in workspace tz |
-
-### Decisions needed from you
-| ID | Question | Recommendation |
+## 8. Security Threat Summary
+| Threat | Planned / Active Control | Status |
 |---|---|---|
-| D-1 | Auth.js sessions: JWT (works with Credentials) vs DB sessions (needs OAuth/email-only login) | Credentials + JWT sessions in httpOnly cookie, membership re-checked from DB per request; add Google login |
-| D-2 | MongoDB (proposal) vs PostgreSQL (brief) | PostgreSQL + Prisma |
-| D-3 | Roles: 2 (proposal) vs 4 | 4 roles |
-| D-4 | Postgres RLS now or later | Later (hardening); app-level scoping + tests in MVP |
-| D-5 | Hosting target (needs persistent worker) | Docker Compose locally; Render/Railway for demo |
-| D-6 | Package manager / monorepo | Single package, pnpm, no monorepo |
-| D-7 | Jest/Cypress in proposal vs Vitest/Playwright in brief | Follow the brief (Vitest/Playwright) — update proposal report |
-| D-8 | Which real platforms must be LIVE for the final demo | LinkedIn + YouTube + (FB/IG if dev-mode works); X Demo |
-| D-9 | Email provider (invites/verification) | Resend or Nodemailer+Mailtrap in dev |
-| D-10 | Single-workspace-per-user (proposal) vs multi-workspace | Multi-workspace (agency use case; small extra cost via membership table) |
+| Credential exposure | `bcryptjs` cost 12, `burnPasswordCheck` timing equalization, generic login error, no password echo | Active |
+| Session theft / stale user | Signed JWT cookie (`HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS), DB user revalidation in DAL | Active (HTTPS live check pending) |
+| Post-logout browser cache | `Cache-Control: private, no-store, no-cache, max-age=0, must-revalidate` in `src/proxy.ts` | Active (manual browser check pending) |
+| Cross-tenant IDOR | Membership checks in DAL, `organizationId` scoping, composite FKs, hostile-ID tests | Partial (hostile-ID suite pending on `main`) |
+| Brute force / abuse | Auth & action rate limiting | **Planned / Not implemented** |
+| Token theft (future live OAuth) | AES-256-GCM encryption at rest, key versioning, omit columns from default selects | **Planned (before any live OAuth)** |
+| OAuth CSRF/replay (future live OAuth) | Single-use unpredictable `state` bound to user + organization, PKCE | **Planned (before any live OAuth)** |
+
+## 9. Technical Risks & Decisions
+
+### Key Risks
+| ID | Risk | Impact | Mitigation |
+|---|---|---|---|
+| R-1 | External platform API access / review delays (Meta, YouTube, LinkedIn company pages) | High | Demo Mode is the guaranteed MVP path; at most 1 live adapter after proof of access |
+| R-2 | X posting requires paid API tier | Medium | Default X to Demo Mode |
+| R-3 | Scope creep exceeding semester timeline | High | Frozen 11-item MVP; cut deferred items first |
+| R-4 | Cross-tenant data exposure | Critical | Centralized authz, `organizationId` scoping, composite FKs, hostile-ID tests |
+| R-5 | Worker hosting (serverless cannot host long-running queues) | Medium | Decide between DB-backed scheduler vs persistent worker once hosting is chosen |
+| R-6 | Timezone / DST scheduling bugs | Medium | Store UTC instant + preserve IANA timezone; write DST boundary tests |
+
+### Decision Log (Resolved vs Open)
+| ID | Decision | Status | Outcome |
+|---|---|---|---|
+| D-1 | Auth.js session strategy | **Resolved** | Credentials provider + JWT sessions (7-day `maxAge`), DB user/membership re-checked server-side |
+| D-2 | Database & ORM | **Resolved** | PostgreSQL 16 + Prisma 7 (`@prisma/adapter-pg`) |
+| D-3 | Role model & Approver | **Resolved** | 4 stored roles (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`); `Approver` = `post:approve` capability (`OWNER`/`ADMIN`) |
+| D-4 | PostgreSQL RLS | **Resolved** | Deferred as optional post-MVP hardening; app-level scoping + composite FKs for MVP |
+| D-5 | Hosting target & queue runtime | **Open** | Local Docker Compose now; pick DB-backed scheduler vs persistent worker (Redis/BullMQ) once deployment host is confirmed |
+| D-6 | Package manager / repo shape | **Resolved** | Single-package modular monolith using `npm` |
+| D-7 | Test framework | **Resolved** | Vitest 5 (Playwright optional later) |
+| D-8 | Live platform target | **Open** | Optional single live adapter only after proof of access; Demo Mode guarantees MVP |
+| D-9 | Email provider (deferred features) | **Deferred** | Needed only if email verification, password reset, or email notifications are added later |
+| D-10 | Tenancy model | **Resolved** | Multi-organization (`Organization` + `OrganizationMember`); one user may belong to multiple organizations |

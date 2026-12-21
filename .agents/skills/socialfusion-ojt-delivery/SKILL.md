@@ -21,11 +21,14 @@ Before drafting an OJT deliverable, inspect:
 The supplied SocialFusion blueprint defines the report structure and eight OJT reviews. Preserve the institute's required terminology and format when producing those deliverables.
 
 ## Evidence integrity
+Follow root `AGENTS.md` and use this explicit status vocabulary when reporting progress:
+- **implemented** · **database verified** · **unit tested** · **integration tested** · **manually tested** · **planned** · **deferred**
+
+Rules:
 - Never invent dates worked, attendance, hours, meeting records, mentor signatures, approvals, company acceptance, user feedback, test results, API access, screenshots, or deployment status.
 - Never backfill work logs with estimated or fabricated activity.
-- Distinguish planned, in-progress, implemented, tested, deployed, and externally approved.
 - Mark unavailable evidence as pending and identify who/what must provide it.
-- Cite real commands and test outputs when describing verification.
+- Cite real commands and test outputs when describing verification (e.g., Step 1/2 evidence vs pending browser/HTTPS checks).
 - If screenshots or signed records are not supplied, create placeholders/checklists rather than claiming they exist.
 
 ## Report organization
@@ -64,7 +67,7 @@ The blueprint's review schedule includes:
 - Review 7: test cases/results, defects, user feedback, report draft and bibliography.
 - Review 8: final report, signed logs, source, plagiarism report, certificate, presentation/viva.
 
-Dates in the supplied blueprint may become stale; verify them against the current official SOP before presenting them as upcoming/current.
+Dates in the supplied blueprint may drift (e.g., SOP lists Review 2 as 26 Dec 2026; use 24 Dec 2026 **only** if confirmed by the coordinator). Always verify against the official SOP / coordinator message before presenting dates as confirmed.
 
 ## Technical accuracy
 - Architecture diagrams must match actual deployed components and code.

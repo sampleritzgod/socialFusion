@@ -6,7 +6,7 @@ description: Builds SocialFusion's responsive SaaS UI, dashboard, composer, appr
 # SocialFusion Frontend Experience
 
 ## Objective
-Build a coherent, responsive SaaS experience that makes the SocialFusion content workflow easy to understand and operate. The interface must reflect persisted backend state and never pretend an unavailable or simulated integration is real.
+Follow root `AGENTS.md` for global rules. Build a coherent, responsive SaaS experience reflecting persisted backend state, without pretending unavailable or simulated integrations are real.
 
 ## Before UI work
 - Inspect existing route groups, layouts, sidebar/topbar/mobile navigation, design tokens, shared UI primitives, and feature folders.
@@ -19,7 +19,7 @@ Build a coherent, responsive SaaS experience that makes the SocialFusion content
 - Use Client Components only for true interactivity (composer editor, modal, calendar drag/drop, filters).
 - Do not import Prisma, secrets, or server-only services into client components.
 - Keep domain logic in services and API handlers. UI is not the source of truth for permission or workflow state.
-- Use React Hook Form + Zod for forms where appropriate; share validation contracts with server code without shipping secrets.
+- Use Server Actions (`useActionState`) and/or React Hook Form + Zod for forms; share validation contracts with server code without shipping secrets.
 - Show optimistic updates only when rollback/error handling is implemented.
 
 ## Product experience priorities

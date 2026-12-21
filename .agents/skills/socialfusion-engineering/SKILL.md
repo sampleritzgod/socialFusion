@@ -33,26 +33,18 @@ For Next.js APIs, read the installed Next.js 16 documentation under `node_module
 
 ## Baseline and architectural constraints
 
-Current project stack:
-- Next.js 16 App Router, React 19, TypeScript strict
-- Tailwind CSS 4, Radix/shadcn-style components, Lucide
-- React Hook Form and Zod
-- Prisma 7 and PostgreSQL
-- Auth.js v5 Credentials provider with JWT sessions
+Root `AGENTS.md` is the highest-priority project instruction and takes precedence over all skills. Do not duplicate its global rules here; apply specialist skills for deep domain guidance:
+- `socialfusion-tenant-security` for auth, organization scope, roles, secrets, and cross-tenant tests.
+- `socialfusion-publishing-workflow` for composer, approval, scheduling, `DemoAdapter`, retries, and provider integrations.
+- `socialfusion-frontend-experience` for pages, forms, responsive UI, accessibility, and Demo transparency.
+- `socialfusion-ojt-delivery` for academic reports, review packs, diagrams, and evidence integrity.
 
-Important existing paths:
-- `prisma/schema.prisma`: organization, membership, social account, post, target, media, approval, analytics models
-- `src/auth.ts`: Auth.js credentials/JWT wiring
-- `src/lib/permissions.ts`: current role permission matrix
-- `src/config/env.ts`: lazy server environment validation
-- `src/app/`, `src/components/`, `src/features/`, `src/lib/`, `src/schemas/`, `src/services/`, `src/config/`
-- `docs/`: product, database, API, architecture, roadmap, OJT blueprint
-
-Preserve the established stack, directory structure, model names, conventions, and lockfile unless an explicit, documented decision authorizes a change. Do not migrate to MongoDB/Mongoose or another framework/ORM. Do not introduce microservices. Keep a modular monolith.
-
-Use the current data model names: `Organization`, `OrganizationMember`, `SocialAccount`, `Post`, `PostTarget`, `Media`, `Approval`. Do not add a second Workspace/Membership model just because older proposal terminology differs.
-
-Before adding a dependency, explain why existing packages cannot satisfy the need. Treat Redis/BullMQ, Cloudinary, and live OAuth as conditional additions; prove local and deployment feasibility first.
+Current facts on `main` (21 Dec 2026):
+- Next.js 16 App Router, React 19, TypeScript strict, Tailwind CSS 4, Radix/shadcn-style, Lucide, React Hook Form, Zod 4, Prisma 7 (`@prisma/adapter-pg`), PostgreSQL 16, Auth.js v5 Credentials + JWT sessions (7-day `maxAge`), `bcryptjs` cost 12, Vitest 5, npm.
+- Key paths: `prisma/schema.prisma`, `prisma.config.ts`, `src/auth.ts`, `src/lib/dal.ts`, `src/lib/permissions.ts`, `src/config/env.ts`, `src/proxy.ts`, `src/app/`, `src/components/`, `src/features/`, `src/services/`, `src/schemas/`.
+- Data model names: `Organization`, `OrganizationMember`, `SocialAccount`, `Post`, `PostTarget`, `Media`, `Approval`, `AnalyticsSnapshot`. Do not introduce duplicate `Workspace`/`Membership`/`MediaAsset` models.
+- Roles: `OWNER`, `ADMIN`, `EDITOR`, `VIEWER`. `Approver` is the `post:approve` capability on `OWNER`/`ADMIN`, not a stored role.
+- Conditional/optional (not integrated): Redis/BullMQ, Cloudinary, and live platform OAuth. Do not add them without proving need and feasibility.
 
 ## Core product invariants
 
@@ -86,12 +78,9 @@ Add hostile cross-tenant tests for reading, editing, deleting, targeting a socia
 ## Product modules
 
 ### Identity and organizations
-- Email/password registration and login with the existing Auth.js approach.
-- Create/select organization and show memberships.
-- Creator becomes OWNER.
-- Roles currently modeled: OWNER, ADMIN, EDITOR, VIEWER.
-- Blueprint includes an Approver persona; decide whether that is a separate role or an approval permission before changing enums.
-- Membership is per organization. Re-check it server-side on protected requests.
+- Email/password registration and login with Auth.js v5 Credentials + JWT sessions (`src/auth.ts`), `bcryptjs` hashing, and DB user revalidation in `src/lib/dal.ts`.
+- Create/select `Organization` (`OWNER` assigned on creation). Roles: `OWNER`, `ADMIN`, `EDITOR`, `VIEWER`; `Approver` is the `post:approve` capability (`OWNER`/`ADMIN`).
+- Re-check membership server-side on protected requests; `sf_active_org` is a preference only.
 
 ### Social account connections
 - Support metadata for YouTube, Instagram, Facebook Pages, LinkedIn, and X.
@@ -174,59 +163,30 @@ Keep responsibilities separated:
 - Use typed, sanitized errors. Handle loading, empty, error, disabled, success, and permission-denied states.
 - Avoid giant components, dead buttons, placeholder links, fake charts, and hardcoded operational metrics.
 
-## Build sequence and exit criteria
+## Build sequence (aligned with `docs/FEATURE_ROADMAP.md`)
 
-### Phase 0 — Audit and stabilize
-Inspect the repo, docs, existing routes, schema, migrations, auth, environment, and UI. Verify current build status.
-**Exit:** accurate gap list; current app can be run and checked where local services are available.
+- **A. Foundation and authentication** *(implemented; DB/unit/HTTP verified; manual browser logout check pending)*
+- **B. Tenant isolation and permissions** *(DAL + RBAC implemented; hostile-ID cross-tenant integration tests pending on `main`)*
+- **C. Social account Demo Mode** — demo account creation, account list, honest connection status
+- **D. Composer and media references** — base post, targets, overrides, per-target validation, media metadata
+- **E. Approval** — submit, approve/reject with required reject comment, reset on material edit
+- **F. Scheduling and `DemoAdapter`** — UTC + IANA timezone, adapter contract, `DEMO_PUBLISHED`, idempotency, retries, attempt history
+- **G. Calendar and dashboard** — calendar/list filters, reschedule, persisted internal workflow counts
+- **H. Testing and report completion** — regression, cross-tenant security tests, E2E walkthrough, accessibility/responsive polish, docs, OJT report
 
-### Phase 1 — Identity and tenancy
-Complete auth UI, organization creation/selection, membership context, server authorization, and tested role permissions.
-**Exit:** user cannot read or mutate another organization's records, including via guessed IDs.
-
-### Phase 2 — Social accounts and composer
-Add demo-account creation, account list/status, post drafts, targets, overrides, and per-target validation.
-**Exit:** a user can create a valid draft targeting demo accounts with persisted data.
-
-### Phase 3 — Approval
-Implement submit, approve, reject with comment, and approval reset on material edit.
-**Exit:** unauthorized users cannot approve; approval history and state are persisted.
-
-### Phase 4 — Scheduling and Demo publishing
-Implement schedule/reschedule/cancel, adapter contract, DemoAdapter, worker/scheduler, state guards, idempotency, retries, and attempt history.
-**Exit:** a due demo target executes once, remains demo-labelled, and never gets a real platform URL/ID or PUBLISHED status.
-
-### Phase 5 — Calendar and dashboard
-Add calendar/list, timezone display, filters, scheduling interactions, dashboard metrics, and failure visibility.
-**Exit:** all views reconcile with database state and clearly distinguish demo/live.
-
-### Phase 6 — Supporting quality
-Complete media management, audit trail, in-app notifications, accessibility, responsive behavior, and documentation.
-**Exit:** core flow is usable and its relevant tests pass.
-
-### Phase 7 — Conditional live provider
-Choose one platform after a proof-of-access spike. Verify current official documentation and implement OAuth/token encryption/refresh/revoke, capability validation, API error taxonomy, rate limits, and adapter contract tests.
-**Exit:** genuine provider-side success evidence exists, or integration is marked blocked and Demo Mode remains fully functional.
-
-Cut optional analytics sync, email notifications, advanced upload refinements, additional live platforms, and invitations/advanced roles before cutting authentication, tenant isolation, approvals, workflow correctness, or Demo Mode.
+Conditional live integration (at most one provider) follows proof of access after **A–G** work end-to-end in Demo Mode. Cut deferred items (billing, inbox/DMs, social listening, AI captions, mobile apps, white-label, advanced analytics, extra live integrations, advanced invitations, email notifications) before core workflow, tenant isolation, or Demo Mode.
 
 ## Testing and verification
 
-Add the tests appropriate to the change:
-- Unit: role matrix, schema validation, post state machine, provider error classification, timezone conversion, idempotency.
-- Integration: tenant-scoped services, nested relations, approval reset, schedule transaction, queue recovery, attempt persistence.
-- Adapter contract: DemoAdapter and live adapters use the same interface and distinct outcomes.
-- E2E: registration → organization → demo account → compose → approval → schedule → demo execution → calendar/dashboard/attempt history.
-- Security: negative cross-tenant tests and role-denial tests.
-
-Read `package.json` for current scripts. Known commands:
+Use the scripts configured in `package.json`:
+- `npm test` (Vitest 5 — unit tests + PostgreSQL integration tests against `socialfusion_test`)
 - `npm run lint`
 - `npm run typecheck`
 - `npm run build`
 - `npm run db:generate`
-- `npm run db:migrate`
+- `npm run db:deploy` / `npm run db:migrate`
 
-Do not invent a test command. If a test framework is not configured, report that and introduce a minimal, justified setup when needed. Report exact command results. Never claim an unrun test passed.
+Report exact command results. Never claim an unrun or manual browser test passed.
 
 ## Definition of done
 

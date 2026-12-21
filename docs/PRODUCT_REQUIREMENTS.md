@@ -1,117 +1,103 @@
 # SocialFusion — Product Requirements Document
 
-Status: Draft v0.1 (for review) · Source: project proposal PDF + kickoff brief
+**Status:** Aligned Draft v0.2 (21 Dec 2026) · **Source of truth:** `main` repository state + frozen semester MVP.  
+See [docs/OJT_PROJECT_BLUEPRINT.md](OJT_PROJECT_BLUEPRINT.md) for academic review context and [docs/FEATURE_ROADMAP.md](FEATURE_ROADMAP.md) for build order.
 
 ## 1. Product Vision
-SocialFusion is a multi-tenant SaaS that lets businesses, agencies and creators manage several social accounts from one workspace: compose once, schedule, publish through **official platform APIs only**, collaborate with approvals, and see performance in one place.
+SocialFusion is a multi-tenant SaaS workspace that lets small teams, student groups, creators, and small agencies plan, review, schedule, and track social media content across multiple accounts from one place using **official platform APIs only**.
 
-Positioning: match core Buffer-style features (calendar, multi-account publishing, basic analytics) and differentiate with **workflow** (roles, approvals, unified media library) and **honest status reporting** (never fake success; explicit Demo Mode).
+Differentiators for the semester MVP:
+- **Auditable workflow:** organization-scoped roles, per-target validation, approvals, scheduling, and execution history.
+- **Honest status reporting:** never fake success; simulated runs execute through `DemoAdapter`, persist as `DEMO_PUBLISHED`, and always display **“Demo — not published”**.
 
 ## 2. Target Users (Personas)
-| Persona | Needs | Typical role |
+| Persona | Needs | Mapped Role / Capability |
 |---|---|---|
-| Social media manager | Plan, schedule, monitor many accounts | Editor |
-| Agency owner | Multiple client workspaces, approvals, oversight | Owner/Admin |
-| Small business owner / creator | Simple scheduling, little time | Owner |
-| Client / stakeholder | Review & approve content, view reports | Viewer / Approver |
+| Workspace owner | Create/configure organization, oversee members, accounts, and content | `OWNER` |
+| Operations / agency manager | Manage accounts, team, content, and approvals | `ADMIN` |
+| Social media manager / writer | Draft posts, attach media, submit for approval, view schedule | `EDITOR` |
+| Approver | Review pending posts and approve/reject with comments | Capability `post:approve` (`OWNER` / `ADMIN`; **not** a stored role) |
+| Stakeholder / client | Read-only visibility into content, calendar, and workflow status | `VIEWER` |
 
 ## 3. User Problems
-1. Too many disconnected tools and logins.
-2. Content must be re-formatted per platform; limits differ (length, media, ratios).
-3. No safe approval flow before posts go live.
-4. Scattered media assets.
-5. Hard to see cross-platform performance.
-6. Opaque failures (expired tokens, quota limits) with no clear remediation.
+1. Disconnected tools, chats, and spreadsheets for planning and approvals.
+2. Different content constraints per platform (text length, media type/count).
+3. No controlled approval gate before content is scheduled or published.
+4. Scattered media references.
+5. Unclear distinction between draft, scheduled, failed, simulated, and published outcomes.
 
-## 4. Functional Requirements
-Priority: **M** = MVP, **S** = Should (Phase 2), **C** = Could (future).
+## 4. Semester MVP Functional Requirements (Frozen Scope — 11 Core Items)
 
-### 4.1 Identity & Access
-- FR-1 (M) Email+password sign-up/login, email verification, password reset (Auth.js).
-- FR-2 (S) Google sign-in.
-- FR-3 (M) Create workspace; user may belong to many workspaces.
-- FR-4 (M) Invite members by email (expiring, single-use token); accept invite.
-- FR-5 (M) Roles per workspace: OWNER, ADMIN, EDITOR, VIEWER. (Proposal listed Admin/Member; we use 4 roles since the RBAC matrix is cheap and a stated project objective.)
-- FR-6 (M) Audit log of sensitive actions.
+Status legend: **Implemented** (in code on `main`), **Verified** (backed by Step 1/2 evidence), **Planned** (not yet built).
 
-### 4.2 Social Account Connections
-- FR-7 (M) Connect accounts via OAuth 2.0 (YouTube, LinkedIn, Facebook Pages + Instagram Business, X).
-- FR-8 (M) Tokens encrypted at rest; never returned to client.
-- FR-9 (M) Connection health: ACTIVE / EXPIRING / REAUTH_REQUIRED / REVOKED / DEMO.
-- FR-10 (M) Automatic token refresh; user notified when re-auth is needed.
-- FR-11 (M) Disconnect account (revoke token where API supports it).
+| ID | MVP Item | Requirement | Status on `main` (21 Dec 2026) |
+|---|---|---|---|
+| FR-01 | Authentication | Email/password registration & login (Auth.js v5 Credentials + JWT, `bcryptjs` cost 12, Zod 10–128 chars), logout, protected routes, DB user revalidation. | Implemented; DB/unit/HTTP verified (manual browser logout click-through pending) |
+| FR-02 | Organization / workspace creation & switching | Create `Organization` (creator becomes `OWNER`), switch active organization via verified membership (`sf_active_org` is a preference only). | Implemented; unit tested (full browser check pending) |
+| FR-03 | Multi-tenant isolation | Scope all reads/writes to verified `organizationId`; composite FKs where defined; deny foreign ID access without leaking existence. | Partial (DAL + schema composite FKs in place; hostile-ID integration suite pending on `main`) |
+| FR-04 | Four-role RBAC | Enforce `OWNER`, `ADMIN`, `EDITOR`, `VIEWER` server-side via `src/lib/permissions.ts`; `Approver` is the `post:approve` capability on `OWNER`/`ADMIN`. | Implemented; unit tested |
+| FR-05 | Demo social accounts | Add clearly labelled `DEMO` accounts (no OAuth tokens, gated by `DEMO_MODE_ALLOWED=true`) and show truthful connection status. | Planned (schema ready) |
+| FR-06 | Post composer | Create/edit drafts with base text, optional title, target account selection, optional per-target text overrides, and media references. | Planned (schema ready) |
+| FR-07 | Per-platform content validation | Validate each `PostTarget` independently before approval/scheduling; surface actionable per-target errors. | Planned |
+| FR-08 | Approval workflow | Submit valid drafts (`PENDING_APPROVAL`), approve/reject with comment (mandatory on reject), record actor & timestamp, reset approval after material edits. | Planned (schema ready) |
+| FR-09 | Scheduling | Schedule/reschedule/cancel by state & permission rules; store unambiguous UTC instant and preserve IANA timezone for display. | Planned (`scheduledAt` column ready; timezone field planned) |
+| FR-10 | `DemoAdapter` execution | Execute due `DEMO` targets through the same adapter contract as future live providers; persist `DEMO_PUBLISHED` (no fake ID/URL), visibly labelled **“Demo — not published”**; idempotency keys, bounded retries on transient errors, attempt history. | Planned (enum `DEMO_PUBLISHED` ready; `PublishAttempt` model planned) |
+| FR-11 | Calendar & status dashboard | Month/list calendar (filters by account/status/date) and dashboard showing **persisted internal workflow counts** (drafts, pending approval, upcoming, failures, connection health, demo vs live split). | Dashboard shell implemented; calendar & live counts planned |
 
-### 4.3 Content & Publishing
-- FR-12 (M) Composer: base text, per-platform overrides, media, target accounts, schedule time (with timezone).
-- FR-13 (M) Per-platform validation (length, media type/count, aspect ratio) before scheduling.
-- FR-14 (M) Post states: DRAFT → PENDING_APPROVAL → APPROVED → SCHEDULED → PUBLISHING → PUBLISHED / PARTIALLY_FAILED / FAILED / CANCELLED. Tracked per target.
-- FR-15 (M) Publish now and schedule for later (scheduler is ours; most APIs lack native scheduling).
-- FR-16 (M) Approval workflow: Editors submit, Admin/Owner approve/reject with comment. Workspace setting can disable approval.
-- FR-17 (M) Retry with backoff for transient errors; no retry for permanent errors; manual retry button.
-- FR-18 (M) Idempotent publishing (no duplicate posts on retry/worker crash).
-- FR-19 (M) Store real platform post ID/URL on success; show real error on failure.
-- FR-20 (S) Instagram carousels, LinkedIn multi-image, YouTube video metadata (title, privacy, thumbnail).
-- FR-21 (C) Recurring/queue slots ("best time" queues), bulk CSV import.
+### Supporting MVP Quality Items (Included as Time Allows)
+- Basic media reference management (metadata, tags, safe delete check when referenced by posts; local/fixture metadata works without Cloudinary).
+- Lightweight in-app audit/activity history for approvals and publish attempts (depends on planned `AuditLog` / `PublishAttempt` models).
+- In-app notifications for approval requests and failures (optional polish after core flow works).
 
-### 4.4 Calendar & Media
-- FR-22 (M) Unified calendar (month/week/list) with filters by account/status; drag-to-reschedule for SCHEDULED posts.
-- FR-23 (M) Media library (upload to Cloudinary via signed upload, tags, search, reuse, delete with usage check).
+## 5. Deferred & Future Scope (Out of Semester MVP)
+Moved out of MVP to keep delivery achievable and honest:
+- **Billing & subscriptions** (Stripe, plans, entitlements)
+- **Unified inbox & DMs** (comments, replies, message threads)
+- **Social listening** & brand monitoring
+- **AI caption / hashtag generation**
+- **Mobile applications** (native iOS/Android)
+- **White-label functionality** & custom domains
+- **Advanced social analytics** (cross-platform metrics sync, PDF/CSV exports, scheduled email reports)
+- **Multiple live platform integrations** (at most **one** conditional live adapter after proof of access; no guaranteed simultaneous publishing to all 5 platforms)
+- **Advanced invitations & enterprise administration** (expiring invite emails, SSO/SAML, complex org policies)
+- **Email notifications** (transactional emails, digests)
+- **Email verification & password recovery** (not implemented in Step 2)
+- **Google sign-in / external OAuth login**
 
-### 4.5 Analytics
-- FR-24 (M) Dashboard: counts by status, upcoming posts, failures, connection health (internal data — always available).
-- FR-25 (S) Platform metrics sync (followers, impressions, likes, comments) via scheduled jobs; charts with Recharts; per-post and per-account views.
-- FR-26 (C) CSV/PDF reports, scheduled email reports.
+> Internal workflow counts on the dashboard (FR-11) remain **in MVP**; only external social metrics syncing and advanced analytics are deferred.
 
-### 4.6 Notifications
-- FR-27 (M) In-app notifications (publish failed, approval requested, token expiring).
-- FR-28 (S) Email notifications.
-
-### 4.7 Demo Mode (explicit)
-- FR-29 (M) Per social account a `mode`: `LIVE` or `DEMO`. Demo accounts use a `DemoAdapter` that records the would-be request, and results are **visibly labelled "DEMO – not published"** in UI, API (`isDemo: true`) and exports. Demo posts are never shown with a real "Published" state or a fake external URL.
-- FR-30 (M) Global `DEMO_MODE_ALLOWED` env flag; demo accounts can be seeded for presentations.
-
-### 4.8 Billing (out of scope for MVP)
-- FR-31 (C) Plans/limits (channels, members) with Stripe. MVP only enforces simple configurable limits (e.g. members per workspace).
-
-## 5. Non-Functional Requirements
-| Area | Requirement |
-|---|---|
-| Security | OAuth secrets server-side only; AES-256-GCM token encryption with key versioning; HTTPS; secure httpOnly SameSite cookies; CSRF protection; input validation (Zod); rate limiting on auth & publish endpoints; OWASP Top 10 review |
-| Tenant isolation | Every tenant row has `workspaceId`; all queries go through a workspace-scoped data layer; automated cross-tenant tests |
-| Reliability | At-least-once jobs + idempotent publish = effectively once; scheduled post published within 60 s of due time (target, MVP) |
-| Performance | p95 API < 500 ms for non-publishing endpoints; calendar loads < 2 s for 500 posts |
-| Scalability | Stateless web; workers scale horizontally; queue concurrency & per-platform rate limiters |
-| Observability | Structured JSON logs (pino) with request/job IDs; job history; health endpoint; tokens/PII redacted from logs |
-| Maintainability | Modular monolith, TypeScript strict, ESLint/Prettier, feature modules, ≥70% coverage on core services |
-| Compliance | Respect platform ToS and rate limits; privacy policy & data deletion endpoint (needed for Meta app review); account/data deletion |
-| Accessibility | WCAG 2.1 AA target for core flows |
-| Portability | Docker Compose for local dev (Postgres, Redis); deployable on free/cheap tiers |
-
-## 6. Platform Constraints (must be shown in the UI)
-> Limits below come from the project proposal and change often. **Re-verify against official docs before implementation.**
-
-| Platform | Capability | Approval / cost |
+## 6. Non-Functional Requirements
+| Area | Requirement | Current State |
 |---|---|---|
-| YouTube | Video upload via Data API v3; analytics via YouTube Analytics API | Google OAuth app verification for sensitive scopes; default quota (~10k units/day; `videos.insert` is far costlier than the proposal's "1 unit" — **verify**; uploads from unverified API projects are forced private) → compliance audit needed for public uploads |
-| Instagram | Business/Creator accounts linked to a FB Page; feed image/video/carousel/Reels; no Stories publishing for most apps | Meta App Review + (for non-testers) Business Verification. Dev mode works for app role users |
-| Facebook | Pages only (no personal timeline) | `pages_manage_posts`, `pages_read_engagement` need App Review |
-| LinkedIn | Personal profile via `w_member_social` (self-serve product "Share on LinkedIn"); Company pages require Community Management API approval | Company pages = partner approval (post-MVP) |
-| X | Posting needs a paid API tier | **Paid**; treat as Demo-only unless funded |
-| TikTok | Content Posting API; unaudited apps limited to private posts | Audit required; **future** |
+| Security | Server-side authz; `bcryptjs` hashing; Zod validation; `HttpOnly`/`SameSite=Lax` JWT cookie (`Secure` over HTTPS); server-only secrets; no tokens in logs/client; rate limiting (planned) | Core auth implemented & verified; rate limiting & live HTTPS cookie test pending |
+| Tenant isolation | `organizationId` on all tenant rows; verified membership checks; composite FKs; automated cross-tenant tests | Schema FKs & DAL ready; hostile-ID integration suite pending on `main` |
+| Reliability | Atomic claim, idempotency keys, bounded retries for transient errors only, no blind retry of uncertain live publishes | Planned with FR-10 |
+| Performance (targets) | p95 < 500 ms for local reads; calendar renders 500 items < 2 s (targets to measure, not guarantees) | Not measured yet |
+| Maintainability | Modular monolith, Next.js 16, TypeScript strict, ESLint, Vitest | Active (`npm run lint`, `typecheck`, `test`, `build` green) |
+| Accessibility | Semantic HTML, keyboard access, labelled forms, clear error/empty/loading states; WCAG 2.1 AA target | Core auth forms implemented; ongoing check per screen |
+| Portability | Docker Compose for local PostgreSQL 16; Redis/BullMQ & Cloudinary remain optional/conditional | Local PostgreSQL 16 verified |
 
-## 7. MVP Scope
-**In:** auth, workspaces, invites, 4-role RBAC, social account connect (YouTube, LinkedIn personal, Facebook Page, Instagram Business; X in Demo mode), composer with per-platform validation, media library, scheduling worker, approval workflow, calendar, status dashboard, notifications (in-app), audit log, Demo Mode, encrypted tokens, tests for core flows.
+## 7. Platform Constraints (Re-verify Before Any Live Integration)
+> API rules, quotas, scopes, and pricing change frequently. **Do not assume live access without a dated proof-of-access spike.**
 
-**Out:** analytics sync beyond basics, inbox/comments, AI captions, billing, TikTok, LinkedIn company pages, Stories, white-label, mobile app.
+| Platform | Constraint / Risk | Semester Plan |
+|---|---|---|
+| LinkedIn | Self-serve `w_member_social` covers personal profile posting only; company pages require partner approval. | Best candidate *if* one conditional live adapter is attempted; otherwise Demo Mode |
+| YouTube | Data API v3 OAuth + upload quota; unverified API projects force uploads private. | Demo Mode (conditional stretch only) |
+| Instagram | Business/Creator professional accounts + Meta app permissions/review path. | Demo Mode (conditional stretch only) |
+| Facebook | Pages only; `pages_manage_posts` / `pages_read_engagement` require Meta review for outside users. | Demo Mode (conditional stretch only) |
+| X | Paid API tier required for posting. | Demo Mode by default |
 
-Pragmatic live-API order: LinkedIn (self-serve) → YouTube → Facebook/Instagram (dev-mode with team test accounts) → X (Demo).
+## 8. Success Criteria (Semester MVP)
+End-to-end verified journey in Demo Mode:
+1. Register / sign in and land on an isolated `Organization` workspace (`OWNER`).
+2. Verify another user/organization cannot access foreign records by guessing IDs.
+3. Add a clearly labelled `DEMO` social account.
+4. Compose a post with target overrides and validate each target.
+5. Submit for approval and approve/reject with a comment (material edit resets approval).
+6. Schedule, reschedule, or cancel using UTC storage + IANA timezone display.
+7. Execute due `DEMO` targets once through `DemoAdapter` as `DEMO_PUBLISHED` (**“Demo — not published”**), with no fake ID or URL.
+8. Inspect accurate persisted workflow counts on the calendar and status dashboard.
 
-## 8. Future Features
-Analytics sync & reports, unified inbox, AI caption/hashtag assistant, queue/best-time posting, link shortener & UTM, TikTok, LinkedIn Pages, client approval portal (magic link), Stripe billing, webhooks/public API, white-label branding.
-
-## 9. Success Criteria (Academic/Portfolio)
-- End-to-end demo: signup → create workspace → invite → connect (live or demo) → compose → approve → scheduled publish → calendar/dashboard reflects truthful status.
-- Documented architecture, test report, and security measures.
-
-## 10. Assumptions & Open Questions
-See `SYSTEM_ARCHITECTURE.md` §10 (risks and unresolved decisions).
+## 9. Open Questions
+See [docs/SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md) §9 for settled vs open technical decisions.

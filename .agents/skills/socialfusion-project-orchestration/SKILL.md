@@ -54,19 +54,17 @@ Create/update `docs/IMPLEMENTATION_PLAN.md` with a small set of vertical slices.
 - tests/verification;
 - status (not started / in progress / blocked / done).
 
-Sequence the MVP as:
-1. App/auth foundation and onboarding.
-2. Organization creation/selection and memberships.
-3. RBAC and tenant-scoped access with negative tests.
-4. Demo social account creation and account health UI.
-5. Post composer, targets, variants, validation, media references.
-6. Approval submission, review, comments, and reset-on-edit.
-7. Scheduling, cancel/reschedule, DemoAdapter, target attempts, idempotency/retries.
-8. Calendar and dashboard using persisted records.
-9. Media library, audit trail, notifications, accessibility and responsive polish.
-10. Conditional single-provider integration only after proof of access.
+Sequence the frozen 11-item semester MVP using stages **A–H** from `docs/FEATURE_ROADMAP.md`:
+- **A.** Foundation and authentication
+- **B.** Tenant isolation and permissions (hostile-ID cross-tenant integration tests)
+- **C.** Social account Demo Mode
+- **D.** Composer and media references (with per-platform validation)
+- **E.** Approval workflow (reset-on-edit, mandatory reject comment)
+- **F.** Scheduling and `DemoAdapter` (UTC + IANA timezone, idempotency, retries, attempt history)
+- **G.** Calendar and status dashboard (persisted internal workflow counts)
+- **H.** Testing and report completion
 
-Do not prioritize billing, inbox/DMs, social listening, AI captions, mobile app, broad analytics, or extra live integrations ahead of the complete core journey.
+Conditional live integration (at most one provider after proof of access), Redis/BullMQ, and Cloudinary wait until **A–G** work and feasibility is proven. Keep deferred scope (billing, inbox/DMs, social listening, AI captions, mobile apps, white-label, advanced analytics, extra live integrations, advanced invitations, email notifications, email verification/password recovery, Google sign-in) out of MVP execution.
 
 ## Stage 3 — Implement with vertical slices
 After the audit and plan, implement the highest-priority unblocked slice when the user asks for implementation. Do not stop after writing plans if implementation is requested.
@@ -104,15 +102,9 @@ Before declaring the semester MVP complete, verify this end-to-end route:
 Prepare a release checklist with actual test results, environment requirements, unresolved external dependencies, and demo instructions.
 
 ## Guardrails
-- No fake live publishing, connections, provider metrics, IDs, or URLs.
-- No cross-tenant trust in client-supplied organization IDs.
-- No authz implemented only in the UI.
-- No microservices or broad stack migration.
-- No forced dependency upgrades.
-- No destructive DB reset.
-- No overwriting unrelated user work.
-- No fabricated OJT hours, attendance, approvals, signatures, screenshots, or test evidence.
-- Do not silently reconcile conflicting docs; surface the decision and explain the safest MVP-compatible interpretation.
+Root `AGENTS.md` defines the binding repository guardrails (truthful Demo Mode, server-only tenant authz, no stack migration, no destructive DB resets, no fabricated OJT evidence). In addition, when orchestrating across modules:
+- Never claim planned or unverified items are complete.
+- Do not silently reconcile conflicting docs; surface the conflict and align to verified code and `AGENTS.md`.
 
 ## Status reporting
 At the end of each session, update the implementation plan with actual completed/blocked work. Report:

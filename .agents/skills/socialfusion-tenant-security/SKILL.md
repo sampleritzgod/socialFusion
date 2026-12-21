@@ -9,11 +9,13 @@ description: Secures SocialFusion organization tenancy, Auth.js sessions, member
 Prevent cross-organization data exposure and privilege escalation. Tenant isolation is a correctness requirement and must be designed into every query and mutation.
 
 ## Repository facts
-- Auth.js v5 Credentials provider uses JWT sessions in `src/auth.ts`.
-- Organization-scoped roles are `OWNER`, `ADMIN`, `EDITOR`, and `VIEWER`.
-- The existing permission matrix is in `src/lib/permissions.ts`.
-- Prisma organization-owned models include `Organization`, `OrganizationMember`, `SocialAccount`, `Post`, `PostTarget`, `Media`, `Approval`, and `AnalyticsSnapshot`.
-- Preserve the existing schema naming and Prisma 7 conventions. Inspect the actual current source before coding.
+Root `AGENTS.md` is authoritative. Current security building blocks on `main`:
+- Auth.js v5 Credentials provider with JWT sessions (7-day `maxAge`) in `src/auth.ts`; DB user revalidation in `src/lib/dal.ts`.
+- Organization-scoped roles: `OWNER`, `ADMIN`, `EDITOR`, `VIEWER`. `Approver` is the `post:approve` capability (`OWNER`/`ADMIN`), not a stored role.
+- Permission matrix in `src/lib/permissions.ts` (`org:update` is `OWNER`-only).
+- `sf_active_org` cookie is an untrusted UI preference, never an authorization token.
+- Prisma organization-owned models: `Organization`, `OrganizationMember`, `SocialAccount`, `Post`, `PostTarget`, `Media`, `Approval`, `AnalyticsSnapshot`.
+- Preserve existing schema naming and Prisma 7 conventions. Inspect actual current source before coding.
 
 ## Required authorization sequence
 For every protected request:
@@ -39,7 +41,7 @@ Do not accept a browser-supplied organizationId as proof of membership. It may b
 - Re-check role/membership from the database on protected requests; JWT session must not be the source of truth for organization roles.
 
 ## Role model
-Use the current role definitions. Do not invent an Approver enum without reconciling the blueprint's Approver persona with the existing VIEWER and permission matrix. Prefer capability-based permission additions when consistent with existing design.
+Use the 4 stored roles (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`); `Approver` is implemented as the `post:approve` capability on `OWNER` and `ADMIN` (do not add a separate `APPROVER` enum without an approved migration).
 
 Before changing a permission:
 - identify the affected UI and API routes;

@@ -1,106 +1,105 @@
 # SocialFusion — Database Design
 
-PostgreSQL 15+, Prisma ORM. IDs: `cuid2`/UUIDv7 strings (`id`). All timestamps `timestamptz` (UTC). Soft delete only where noted.
+**Status:** Aligned v0.2 (21 Dec 2026) · **Database:** PostgreSQL 16 · **ORM:** Prisma 7.10.1 (`@prisma/adapter-pg`).  
+**Source of truth:** [prisma/schema.prisma](../prisma/schema.prisma) and [prisma/migrations/20261207000000_init/migration.sql](../prisma/migrations/20261207000000_init/migration.sql) (applied and verified on local PostgreSQL 16).
 
-## 1. Entity Relationship Overview
+This document explicitly separates **currently implemented models** from **planned future additions**.
+
+## 1. Current Implemented Schema (`prisma/schema.prisma` on `main`)
+
+### Entity Relationship Diagram (Implemented Models Only)
 ```mermaid
 erDiagram
-  User ||--o{ Membership : has
-  Workspace ||--o{ Membership : has
-  Workspace ||--o{ Invitation : issues
-  Workspace ||--o{ SocialAccount : owns
-  Workspace ||--o{ Post : owns
-  Workspace ||--o{ MediaAsset : owns
-  Workspace ||--o{ AuditLog : records
-  Workspace ||--o{ Notification : sends
-  Post ||--o{ PostTarget : "fans out to"
-  SocialAccount ||--o{ PostTarget : receives
-  PostTarget ||--o{ PublishAttempt : logs
-  Post ||--o{ PostMedia : attaches
-  MediaAsset ||--o{ PostMedia : "used in"
-  Post ||--o{ Approval : reviewed
-  PostTarget ||--o{ MetricSnapshot : measured
-  SocialAccount ||--o{ AccountMetricSnapshot : measured
+  User ||--o{ OrganizationMember : joins
+  Organization ||--o{ OrganizationMember : contains
+  Organization ||--o{ SocialAccount : owns
+  Organization ||--o{ Post : owns
+  Organization ||--o{ PostTarget : owns
+  Organization ||--o{ Media : owns
+  Organization ||--o{ Approval : owns
+  Organization ||--o{ AnalyticsSnapshot : owns
   User ||--o{ Post : authors
+  User ||--o{ Media : uploads
+  User ||--o{ SocialAccount : connects
+  User ||--o{ Approval : "requests / reviews"
+  Post ||--o{ PostTarget : "targets"
+  SocialAccount ||--o{ PostTarget : receives
+  Post ||--o{ Approval : reviewed
+  Post }o--o{ Media : "_MediaToPost"
+  SocialAccount ||--o{ AnalyticsSnapshot : measures
 ```
 
-## 2. Entities
+### Enums (8 Implemented)
+| Enum | Values |
+|---|---|
+| `OrgRole` | `OWNER`, `ADMIN`, `EDITOR`, `VIEWER` (`Approver` is the `post:approve` capability on `OWNER`/`ADMIN`, not an enum value) |
+| `Platform` | `YOUTUBE`, `INSTAGRAM`, `FACEBOOK`, `LINKEDIN`, `X` |
+| `ConnectionMode` | `LIVE`, `DEMO` |
+| `SocialAccountStatus` | `ACTIVE`, `REAUTH_REQUIRED`, `REVOKED`, `DISABLED` |
+| `PostStatus` | `DRAFT`, `PENDING_APPROVAL`, `APPROVED`, `REJECTED`, `SCHEDULED`, `PUBLISHING`, `PUBLISHED`, `PARTIALLY_FAILED`, `FAILED`, `CANCELLED` |
+| `PostTargetStatus` | `QUEUED`, `PUBLISHING`, `PUBLISHED`, `DEMO_PUBLISHED`, `FAILED`, `CANCELLED` |
+| `MediaType` | `IMAGE`, `VIDEO` |
+| `ApprovalDecision` | `PENDING`, `APPROVED`, `REJECTED` |
 
-### Auth (Auth.js-compatible)
-**User** — `id`, `email` (citext, unique), `emailVerifiedAt`, `name`, `image`, `passwordHash` (argon2id; null for OAuth-only), `timezone`, `lastLoginAt`, `createdAt`, `deletedAt?`
-**Account** (Auth.js login provider link, *not* a social account) — `id`, `userId`, `provider`, `providerAccountId`, … ; unique `(provider, providerAccountId)`. Rename to `AuthAccount` in Prisma to avoid confusion.
-**VerificationToken** — `identifier`, `tokenHash`, `expiresAt`, `purpose` (EMAIL_VERIFY / PASSWORD_RESET); unique `(identifier, tokenHash)`.
+### Models (9 Implemented + Implicit Join Table)
+IDs use `cuid()` strings (`TEXT`). Timestamps use `TIMESTAMP(3)` (UTC).
 
-### Tenancy
-**Workspace** — `id`, `name`, `slug` (unique), `timezone`, `requireApproval` (bool, default true), `createdById`, `createdAt`, `deletedAt?`, `settings` (jsonb, validated).
-**Membership** — `id`, `workspaceId`, `userId`, `role` (OWNER|ADMIN|EDITOR|VIEWER), `createdAt`. Unique `(workspaceId, userId)`.
-**Invitation** — `id`, `workspaceId`, `email`, `role`, `tokenHash` (unique; raw token only emailed), `invitedById`, `expiresAt`, `acceptedAt?`, `revokedAt?`. Partial unique `(workspaceId, email)` where `acceptedAt IS NULL AND revokedAt IS NULL`.
+1. **`User`** — `id`, `email` (`String @unique`, trimmed & lowercased in Zod/service — **not** `citext`), `name?`, `image?`, `passwordHash?` (**`bcryptjs` cost 12**, not `argon2id`), `emailVerified?`, `createdAt`, `updatedAt`.
+2. **`Organization`** — `id`, `name`, `slug` (`@unique`), `createdAt`, `updatedAt`.
+3. **`OrganizationMember`** — `id`, `organizationId`, `userId`, `role` (`OrgRole`, default `EDITOR`), `createdAt`. Unique `(organizationId, userId)`; index `(userId)`.
+4. **`SocialAccount`** — `id`, `organizationId`, `platform` (`Platform`), `mode` (`ConnectionMode`, default `LIVE`), `platformAccountId`, `handle?`, `displayName`, `avatarUrl?`, `status` (`SocialAccountStatus`, default `ACTIVE`), `scopes` (`String[]`), `connectedById?`, `accessTokenEnc?` (`String?`), `refreshTokenEnc?` (`String?`), `tokenExpiresAt?`, `encryptionKeyVersion?` (`Int?`), `lastError?`, `createdAt`, `updatedAt`.
+   - Unique `(organizationId, platform, platformAccountId)` and `(organizationId, id)`; index `(organizationId, status)`.
+   - Encrypted token columns are placeholders reserved for future live OAuth (always `null` for `DEMO` accounts and never serialized to clients).
+5. **`Post`** — `id`, `organizationId`, `authorId`, `title?`, `content`, `status` (`PostStatus`, default `DRAFT`), `scheduledAt?` (UTC), `createdAt`, `updatedAt`.
+   - Unique `(organizationId, id)`; indexes `(organizationId, status, scheduledAt)` and `(organizationId, scheduledAt)`.
+6. **`PostTarget`** — `id`, `organizationId`, `postId`, `socialAccountId`, `contentOverride?`, `status` (`PostTargetStatus`, default `QUEUED`), `platformPostId?` (stays `null` for `DEMO_PUBLISHED`), `platformPostUrl?` (stays `null` for `DEMO_PUBLISHED`), `publishedAt?`, `errorMessage?`, `attemptCount` (`Int`, default `0`), `createdAt`, `updatedAt`.
+   - Composite FKs: `(organizationId, postId) → Post(organizationId, id)` (`ON DELETE CASCADE`) and `(organizationId, socialAccountId) → SocialAccount(organizationId, id)` (`ON DELETE RESTRICT`).
+   - Unique `(postId, socialAccountId)`; indexes `(organizationId, status)` and `(socialAccountId)`.
+7. **`Media`** — `id`, `organizationId`, `uploadedById?`, `publicId` (`@unique`), `url`, `type` (`MediaType`), `mimeType`, `bytes` (`Int`), `width?`, `height?`, `durationSec?`, `name`, `tags` (`String[]`), `createdAt`.
+   - Index `(organizationId, createdAt)`.
+   - **Implicit join table `_MediaToPost`:** columns `A` (`Media.id`), `B` (`Post.id`). Note: on `main`, `_MediaToPost` has single-column FKs only and does not yet enforce same-organization linkage at the DB level.
+8. **`Approval`** — `id`, `organizationId`, `postId`, `requestedById`, `reviewerId?`, `decision` (`ApprovalDecision`, default `PENDING`), `comment?`, `decidedAt?`, `createdAt`.
+   - Composite FK: `(organizationId, postId) → Post(organizationId, id)` (`ON DELETE CASCADE`).
+   - Indexes `(organizationId, decision)` and `(postId)`.
+9. **`AnalyticsSnapshot`** — `id`, `organizationId`, `socialAccountId`, `date` (`@db.Date`, UTC), `followers?`, `impressions?`, `engagements?`, `clicks?`, `metrics` (`Json?`), `createdAt`.
+   - Composite FK: `(organizationId, socialAccountId) → SocialAccount(organizationId, id)` (`ON DELETE CASCADE`).
+   - Unique `(socialAccountId, date)`; index `(organizationId, date)`.
 
-### Social connections
-**SocialAccount** — `id`, `workspaceId`, `platform` (YOUTUBE|INSTAGRAM|FACEBOOK|LINKEDIN|X|TIKTOK), `mode` (LIVE|DEMO), `externalId`, `handle`, `displayName`, `avatarUrl`, `accountType` (CHANNEL|PAGE|IG_BUSINESS|PROFILE|…), `status` (ACTIVE|EXPIRING|REAUTH_REQUIRED|REVOKED|DISABLED), `scopes[]`, `accessTokenEnc`, `refreshTokenEnc?`, `tokenExpiresAt?`, `encKeyVersion`, `connectedById`, `lastError?`, `lastSyncedAt?`, `parentAccountId?` (IG business → FB Page), `createdAt`, `updatedAt`.
-- Unique `(workspaceId, platform, externalId)`.
-- Token columns are `bytea` (iv ‖ ciphertext ‖ tag) and **excluded from default selects** (Prisma `omit` / dedicated `TokenVault` repo).
-- DEMO accounts have no tokens; `externalId = "demo-<uuid>"`.
+### Verified Database Objects (Step 1 Evidence, 21 Dec 2026)
+- **Tables (11):** 9 model tables + `_MediaToPost` + `_prisma_migrations` (`20261207000000_init`).
+- **Enums:** 8.
+- **Indexes:** 31 (11 primary keys + 20 unique/non-unique indexes).
+- **Foreign keys:** 19 (including the 4 composite tenant-isolation FKs above).
 
-**OAuthState** — `id`, `state` (unique, hashed), `userId`, `workspaceId`, `platform`, `codeVerifier?` (enc), `redirectTo`, `expiresAt`, `consumedAt?`. Purged by maintenance job.
+## 2. Planned Future Schema Additions (Not Implemented Yet)
+Add these **only** via additive Prisma migrations when their respective MVP or stretch phase begins:
 
-### Content
-**Post** — `id`, `workspaceId`, `authorId`, `title?` (internal), `baseText`, `status` (DRAFT|PENDING_APPROVAL|APPROVED|REJECTED|SCHEDULED|PUBLISHING|PUBLISHED|PARTIALLY_FAILED|FAILED|CANCELLED — aggregate, derived from targets), `scheduledAt?` (UTC), `scheduledTz?`, `publishNow` bool, `version` int (optimistic lock), `createdAt`, `updatedAt`, `deletedAt?`.
-**PostTarget** — one row per (post, account). `id`, `workspaceId`, `postId`, `socialAccountId`, `textOverride?`, `options` (jsonb: e.g. YouTube title/privacy/tags, IG `mediaType`), `status` (QUEUED|PUBLISHING|PUBLISHED|DEMO_PUBLISHED|FAILED|NEEDS_REVIEW|CANCELLED), `attemptCount`, `externalId?`, `externalUrl?`, `publishedAt?`, `lastErrorCode?`, `lastErrorMessage?`, `demoPayload?` (jsonb), `idempotencyKey` (unique), `queueJobId?`.
-- Unique `(postId, socialAccountId)`.
-**PostMedia** — `postId`, `mediaAssetId`, `position`, `workspaceId`; PK `(postId, mediaAssetId)`; unique `(postId, position)`.
-**PublishAttempt** — `id`, `workspaceId`, `postTargetId`, `attemptNo`, `startedAt`, `finishedAt`, `outcome` (SUCCESS|TRANSIENT|RATE_LIMITED|PERMANENT|AUTH), `errorCode?`, `sanitizedResponse` (jsonb, no tokens/PII), `durationMs`. Unique `(postTargetId, attemptNo)`.
-**Approval** — `id`, `workspaceId`, `postId`, `postVersion`, `requestedById`, `reviewerId?`, `decision` (PENDING|APPROVED|REJECTED), `comment?`, `decidedAt?`. Approval is tied to `postVersion`; editing an approved post resets it to DRAFT/PENDING (prevents approve-then-swap).
-**MediaAsset** — `id`, `workspaceId`, `uploadedById`, `cloudinaryPublicId` (unique), `url`, `resourceType` (IMAGE|VIDEO), `mimeType`, `bytes`, `width`, `height`, `durationSec?`, `tags[]`, `originalName`, `createdAt`, `deletedAt?`.
-
-### Analytics (Phase 2, schema reserved)
-**MetricSnapshot** — `postTargetId`, `capturedAt`, `impressions`, `likes`, `comments`, `shares`, `views`, `raw` (jsonb); unique `(postTargetId, capturedAt)`.
-**AccountMetricSnapshot** — `socialAccountId`, `date`, `followers`, `impressions`, …; unique `(socialAccountId, date)`.
-
-### Platform
-**Notification** — `id`, `workspaceId`, `userId`, `type`, `payload` (jsonb), `readAt?`, `createdAt`.
-**AuditLog** — `id`, `workspaceId?`, `actorId?`, `action` (e.g. `member.role_changed`), `entityType`, `entityId`, `metadata` (jsonb, redacted), `ip?`, `userAgent?`, `createdAt`. Append-only (no update/delete in code).
-
-## 3. Constraints & Business Invariants
-- **Last owner:** a workspace must always keep ≥1 OWNER (enforced in service in a transaction with row lock on memberships; optional DB trigger).
-- **Cross-tenant integrity:** child tables carry `workspaceId` and use **composite FKs**, e.g. `PostTarget (workspaceId, postId) → Post (workspaceId, id)` and `(workspaceId, socialAccountId) → SocialAccount (workspaceId, id)`. This makes it impossible at DB level to attach another tenant's account/media to a post. (Prisma: add `@@unique([workspaceId, id])` on parents and use `@relation(fields:[workspaceId, postId], references:[workspaceId, id])`.)
-- `Post.scheduledAt` must be non-null when status ∈ SCHEDULED (CHECK) and in the future at scheduling time (service).
-- `PostTarget.externalId` non-null when status = PUBLISHED (CHECK); null and `demoPayload` non-null when DEMO_PUBLISHED.
-- `SocialAccount.mode = DEMO` ⇒ token columns null (CHECK).
-- Enum columns use Postgres enums via Prisma.
-- Deletions: Workspace delete cascades (after soft-delete grace); User delete is blocked while sole owner; `SocialAccount` removal sets targets' account to `RESTRICT` unless no pending targets (service cancels pending ones first).
-
-## 4. Indexes
-| Table | Index | Purpose |
+| Planned Addition | Purpose | Target Phase |
 |---|---|---|
-| Membership | `(userId)`, unique `(workspaceId,userId)` | workspace switcher, permission lookup |
-| SocialAccount | unique `(workspaceId,platform,externalId)`; `(workspaceId,status)`; `(status, tokenExpiresAt)` | list, health, refresh sweeper |
-| Post | `(workspaceId,status,scheduledAt)`; `(workspaceId,scheduledAt)`; `(workspaceId,authorId)` | calendar, lists |
-| PostTarget | `(status, scheduledAt-via-join)` → denormalize `dueAt` on target: `(status,dueAt)`; `(workspaceId,socialAccountId)`; unique `idempotencyKey` | worker sweeper, per-account views |
-| PublishAttempt | `(postTargetId)` | history |
-| MediaAsset | `(workspaceId,createdAt desc)`; GIN on `tags` | library |
-| Notification | `(userId,readAt,createdAt desc)` | inbox |
-| AuditLog | `(workspaceId,createdAt desc)`; `(entityType,entityId)` | viewer |
-| Invitation | unique `tokenHash`; `(workspaceId)` | accept, list |
-| MetricSnapshot | unique `(postTargetId,capturedAt)` | charts |
-Partial index `PostTarget(dueAt) WHERE status='QUEUED'` for the sweeper.
+| `PublishAttempt` model | Per-target execution history (`attemptNo`, `outcome`, sanitized response/error code, duration) | MVP — Scheduling & `DemoAdapter` |
+| `Post.scheduledTz` (or IANA timezone column) | Preserve user-facing IANA timezone alongside UTC `scheduledAt` | MVP — Scheduling |
+| `PostTarget.idempotencyKey`, `demoPayload?`, `nextRetryAt?` / `lockedAt?` | Idempotent execution, safe atomic claims, recorded demo payload | MVP — Scheduling & `DemoAdapter` |
+| `Post.version` & `Approval.postVersion` | Optimistic locking & explicit approval invalidation on material edits | MVP — Approval workflow |
+| `AuditLog` model | Append-only record of sensitive actions (approvals, role changes, account actions) | Supporting MVP / Should |
+| `Notification` model | In-app alerts for approval requests and publish failures | Supporting MVP / Should |
+| `_MediaToPost` same-org enforcement + `Media @@unique([organizationId, id])` | Prevent cross-organization media attachment at the DB level | Tenant isolation hardening |
+| `OAuthState` model | Short-lived, single-use CSRF/PKCE state for live OAuth | Conditional — Live OAuth only |
+| `Invitation` model | Expiring invite tokens | Deferred — Invitations |
+| Auth.js `Account`, `Session`, `VerificationToken` | Needed only for Google sign-in, email verification, or password recovery | Deferred |
 
-## 5. Multi-Tenant Data Isolation Strategy
-Model: **shared database, shared schema, `workspaceId` discriminator**.
+> **Design rule:** Keep existing model names (`Organization`, `OrganizationMember`, `Media`, `AnalyticsSnapshot`). Do not introduce duplicate `Workspace`, `Membership`, or `MediaAsset` tables.
 
-Layers:
-1. **Request layer** — `withApi` resolves membership for `(session.userId, workspaceId from URL)`; non-member gets **404** (not 403) to avoid tenant enumeration.
-2. **Data layer** — modules use `scopedDb(ctx)` helpers that always inject `where: { workspaceId: ctx.workspaceId }`; raw `prisma` import is lint-restricted outside `server/db` and `worker`. Lookups by ID are `findFirst({ id, workspaceId })`, never `findUnique({ id })`.
-3. **Schema layer** — composite FKs (above) prevent cross-tenant references.
-4. **Worker layer** — job payloads carry only IDs; processor loads target and verifies `target.workspaceId == job.workspaceId`.
-5. **Storage** — Cloudinary folder `socialfusion/{env}/{workspaceId}/…`; signed upload params pin the folder; asset ownership verified in DB.
-6. **Queue/cache keys** — namespaced `ws:{workspaceId}:…` for rate limits and caches.
-7. **Hardening (optional, post-MVP)** — Postgres RLS using `SET LOCAL app.workspace_id` per transaction.
-8. **Verification** — integration test suite: for every module endpoint, user of workspace A requests workspace B's resource IDs → expects 404; run in CI.
+## 3. Multi-Tenant Data Isolation Strategy
+Model: **shared PostgreSQL database, shared schema, `organizationId` discriminator**.
 
-## 6. Data Retention & Privacy
-- Raw platform responses stored only sanitized.
-- Disconnecting an account deletes token columns immediately.
-- Workspace deletion: soft delete 14 days, then hard delete job (incl. Cloudinary assets).
-- Provide `DELETE /api/v1/me` and Meta data-deletion callback (required for Meta review).
-- Audit logs retained 12 months (configurable).
+1. **Request layer (implemented):** `src/lib/dal.ts` resolves the Auth.js session, revalidates `User` in PostgreSQL, loads `OrganizationMember` rows, treats `sf_active_org` as an untrusted preference, and enforces `src/lib/permissions.ts`.
+2. **Schema layer (mostly implemented):** Composite FKs enforce same-organization ownership for `PostTarget → Post`, `PostTarget → SocialAccount`, `Approval → Post`, and `AnalyticsSnapshot → SocialAccount`. `_MediaToPost` cross-org enforcement is a known gap to close via an additive migration.
+3. **Service/query layer (required for all upcoming modules):** Always scope queries and mutations with verified `organizationId` (`findFirst({ where: { id, organizationId } })`, never bare `findUnique({ where: { id } })`), verify referenced IDs belong to the same organization, and enforce membership for user-reference columns (`authorId`, `uploadedById`, `requestedById`, `reviewerId`, `connectedById`).
+4. **Verification (pending on `main`):** Hostile-ID cross-tenant integration test suite covering read, update, delete, target attachment, media attachment, approvals, and removed members.
+5. **PostgreSQL RLS:** Deferred as optional post-MVP hardening.
+
+## 4. Data Hygiene & Privacy Notes
+- Store only sanitized provider responses once live adapters exist; never log or persist raw secrets/passwords.
+- Disconnecting a live social account (planned) must clear encrypted token columns immediately.
+- `DEMO` accounts must always keep token columns `null` and `DEMO_PUBLISHED` targets must keep `platformPostId`/`platformPostUrl` `null`.
+- Account deletion / Meta data-deletion callbacks are **planned** before any public or Meta live integration.

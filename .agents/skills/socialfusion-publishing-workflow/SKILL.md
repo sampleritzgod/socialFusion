@@ -6,7 +6,7 @@ description: Implements SocialFusion post composition, per-platform validation, 
 # SocialFusion Publishing Workflow
 
 ## Objective
-Make the SocialFusion post lifecycle truthful and reliable. The MVP must publish through DemoAdapter without credentials. Real provider integrations are conditional and must never be faked.
+Follow root `AGENTS.md` for global rules. This skill covers making the SocialFusion post lifecycle truthful and reliable: the MVP must publish through `DemoAdapter` without credentials, and real provider integrations remain conditional (at most one after proof of access) and must never be faked.
 
 ## Core lifecycle
 Use this blueprint lifecycle as the baseline:
