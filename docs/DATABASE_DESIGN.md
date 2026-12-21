@@ -1,7 +1,7 @@
 # SocialFusion — Database Design
 
-**Status:** Aligned v0.2 (21 Dec 2026) · **Database:** PostgreSQL 16 · **ORM:** Prisma 7.10.1 (`@prisma/adapter-pg`).  
-**Source of truth:** [prisma/schema.prisma](../prisma/schema.prisma) and [prisma/migrations/20261207000000_init/migration.sql](../prisma/migrations/20261207000000_init/migration.sql) (applied and verified on local PostgreSQL 16).
+**Status:** Aligned v0.3 (21 Dec 2026) · **Database:** PostgreSQL 16 · **ORM:** Prisma 7.10.1 (`@prisma/adapter-pg`).  
+**Source of truth:** [prisma/schema.prisma](../prisma/schema.prisma) and committed migrations [20261207000000_init](../prisma/migrations/20261207000000_init/migration.sql) and [20261221000000_enforce_media_post_same_org](../prisma/migrations/20261221000000_enforce_media_post_same_org/migration.sql) (both applied and verified on local PostgreSQL 16 `socialfusion` and `socialfusion_test`).
 
 This document explicitly separates **currently implemented models** from **planned future additions**.
 
@@ -56,8 +56,8 @@ IDs use `cuid()` strings (`TEXT`). Timestamps use `TIMESTAMP(3)` (UTC).
    - Composite FKs: `(organizationId, postId) → Post(organizationId, id)` (`ON DELETE CASCADE`) and `(organizationId, socialAccountId) → SocialAccount(organizationId, id)` (`ON DELETE RESTRICT`).
    - Unique `(postId, socialAccountId)`; indexes `(organizationId, status)` and `(socialAccountId)`.
 7. **`Media`** — `id`, `organizationId`, `uploadedById?`, `publicId` (`@unique`), `url`, `type` (`MediaType`), `mimeType`, `bytes` (`Int`), `width?`, `height?`, `durationSec?`, `name`, `tags` (`String[]`), `createdAt`.
-   - Index `(organizationId, createdAt)`.
-   - **Implicit join table `_MediaToPost`:** columns `A` (`Media.id`), `B` (`Post.id`). Note: on `main`, `_MediaToPost` has single-column FKs only and does not yet enforce same-organization linkage at the DB level.
+   - Unique `(organizationId, id)` (`Media_organizationId_id_key`); index `(organizationId, createdAt)`.
+   - **Implicit join table `_MediaToPost`:** columns `A` (`Media.id`), `B` (`Post.id`). Guarded at the PostgreSQL level by trigger `enforce_media_post_same_org_trigger` (`BEFORE INSERT OR UPDATE`, raising `ERRCODE = '23514'` on cross-organization attachment).
 8. **`Approval`** — `id`, `organizationId`, `postId`, `requestedById`, `reviewerId?`, `decision` (`ApprovalDecision`, default `PENDING`), `comment?`, `decidedAt?`, `createdAt`.
    - Composite FK: `(organizationId, postId) → Post(organizationId, id)` (`ON DELETE CASCADE`).
    - Indexes `(organizationId, decision)` and `(postId)`.
@@ -65,11 +65,13 @@ IDs use `cuid()` strings (`TEXT`). Timestamps use `TIMESTAMP(3)` (UTC).
    - Composite FK: `(organizationId, socialAccountId) → SocialAccount(organizationId, id)` (`ON DELETE CASCADE`).
    - Unique `(socialAccountId, date)`; index `(organizationId, date)`.
 
-### Verified Database Objects (Step 1 Evidence, 21 Dec 2026)
-- **Tables (11):** 9 model tables + `_MediaToPost` + `_prisma_migrations` (`20261207000000_init`).
+### Verified Database Objects (Steps 1 & 3 Evidence, 21 Dec 2026)
+- **Migrations applied (`_prisma_migrations`):** `20261207000000_init` and `20261221000000_enforce_media_post_same_org` (verified on both `socialfusion` and `socialfusion_test`).
+- **Tables (11):** 9 model tables + `_MediaToPost` + `_prisma_migrations`.
 - **Enums:** 8.
-- **Indexes:** 31 (11 primary keys + 20 unique/non-unique indexes).
+- **Indexes:** 32 (11 primary keys + 21 unique/non-unique indexes, including `Media_organizationId_id_key`).
 - **Foreign keys:** 19 (including the 4 composite tenant-isolation FKs above).
+- **Triggers:** `enforce_media_post_same_org_trigger` on `"_MediaToPost"`.
 
 ## 2. Planned Future Schema Additions (Not Implemented Yet)
 Add these **only** via additive Prisma migrations when their respective MVP or stretch phase begins:
@@ -82,7 +84,6 @@ Add these **only** via additive Prisma migrations when their respective MVP or s
 | `Post.version` & `Approval.postVersion` | Optimistic locking & explicit approval invalidation on material edits | MVP — Approval workflow |
 | `AuditLog` model | Append-only record of sensitive actions (approvals, role changes, account actions) | Supporting MVP / Should |
 | `Notification` model | In-app alerts for approval requests and publish failures | Supporting MVP / Should |
-| `_MediaToPost` same-org enforcement + `Media @@unique([organizationId, id])` | Prevent cross-organization media attachment at the DB level | Tenant isolation hardening |
 | `OAuthState` model | Short-lived, single-use CSRF/PKCE state for live OAuth | Conditional — Live OAuth only |
 | `Invitation` model | Expiring invite tokens | Deferred — Invitations |
 | Auth.js `Account`, `Session`, `VerificationToken` | Needed only for Google sign-in, email verification, or password recovery | Deferred |
@@ -92,10 +93,10 @@ Add these **only** via additive Prisma migrations when their respective MVP or s
 ## 3. Multi-Tenant Data Isolation Strategy
 Model: **shared PostgreSQL database, shared schema, `organizationId` discriminator**.
 
-1. **Request layer (implemented):** `src/lib/dal.ts` resolves the Auth.js session, revalidates `User` in PostgreSQL, loads `OrganizationMember` rows, treats `sf_active_org` as an untrusted preference, and enforces `src/lib/permissions.ts`.
-2. **Schema layer (mostly implemented):** Composite FKs enforce same-organization ownership for `PostTarget → Post`, `PostTarget → SocialAccount`, `Approval → Post`, and `AnalyticsSnapshot → SocialAccount`. `_MediaToPost` cross-org enforcement is a known gap to close via an additive migration.
-3. **Service/query layer (required for all upcoming modules):** Always scope queries and mutations with verified `organizationId` (`findFirst({ where: { id, organizationId } })`, never bare `findUnique({ where: { id } })`), verify referenced IDs belong to the same organization, and enforce membership for user-reference columns (`authorId`, `uploadedById`, `requestedById`, `reviewerId`, `connectedById`).
-4. **Verification (pending on `main`):** Hostile-ID cross-tenant integration test suite covering read, update, delete, target attachment, media attachment, approvals, and removed members.
+1. **Request layer (implemented & tested):** `src/lib/dal.ts` resolves the Auth.js session, revalidates `User` in PostgreSQL, loads `OrganizationMember` rows, sanitizes `sf_active_org` as an untrusted preference, provides `requireTenantContext()` / `requireOrganizationAccess()`, and enforces `src/lib/permissions.ts` (`TenantForbiddenError`).
+2. **Schema layer (implemented & database verified):** Composite FKs enforce same-organization ownership for `PostTarget → Post`, `PostTarget → SocialAccount`, `Approval → Post`, and `AnalyticsSnapshot → SocialAccount`. `Media_organizationId_id_key` and `enforce_media_post_same_org_trigger` on `_MediaToPost` enforce same-organization media attachment at the PostgreSQL level.
+3. **Service/query layer (helpers implemented on `main`):** Use `src/lib/tenant.ts` (`scopeByOrg`, `scopeRecordByOrg`, `assertTenantRecord`, `assertAffectedCount`, `assertOrgMember`, `assertOrgSocialAccounts`, `assertOrgMedia`) in all upcoming modules so every query/write uses verified `organizationId` (`findFirst`, never bare `findUnique`), verifies nested IDs, and enforces membership for user-reference columns (`authorId`, `uploadedById`, `requestedById`, `reviewerId`, `connectedById`).
+4. **Verification (integration tested on `main`):** `tests/tenant-isolation.integration.test.ts` (11 real PostgreSQL tests on `socialfusion_test`) verifies cross-tenant denial for read/update/delete, tampered/malformed cookies, foreign account/media attachment (service guards + DB FK/trigger), removed members, dual-membership switching, and composite FKs.
 5. **PostgreSQL RLS:** Deferred as optional post-MVP hardening.
 
 ## 4. Data Hygiene & Privacy Notes

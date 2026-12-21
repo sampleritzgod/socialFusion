@@ -2,7 +2,7 @@
 
 A multi-tenant SaaS workspace for planning, reviewing, scheduling, and tracking social media content across YouTube, Instagram, Facebook Pages, LinkedIn, and X from one place.
 
-> **Status: Phase 1b — Authentication & Workspaces (Step 1 and Step 2 verified on `main` as of 21 Dec 2026).** Local PostgreSQL, Prisma 7 configuration, initial migration, registration, login, logout (HTTP and unit verification), protected routes, workspace creation/switching, and the four-role permission matrix are implemented and verified. There is **no** social OAuth, post composer, approval workflow, scheduling worker, `DemoAdapter` execution, or analytics yet. Nothing in the UI pretends otherwise.
+> **Status: Phase 1b — Authentication, Workspaces & Multi-Tenant Baseline (Steps 1–3 / Stages A–B merged and verified on `main` as of 21 Dec 2026).** Local PostgreSQL, Prisma 7 configuration, both committed migrations, registration, login, logout (HTTP and unit verification), protected routes, workspace creation/switching, the four-role permission matrix, centralized tenant-isolation helpers, and hostile-ID cross-tenant PostgreSQL integration tests are merged and verified on `main`. There is **no** social OAuth, post composer, approval workflow, scheduling worker, `DemoAdapter` execution, or analytics yet. Nothing in the UI pretends otherwise.
 
 ## Principles
 - Official platform APIs only; no scraping or restriction bypassing.
@@ -35,7 +35,7 @@ Required in `.env`:
 - `AUTH_SECRET` — generate with `npx auth secret` (or `openssl rand -base64 32`)
 - `DEMO_MODE_ALLOWED` — defaults to `"true"`
 
-Start local PostgreSQL and verify the committed migration (`prisma/migrations/20261207000000_init`):
+Start local PostgreSQL and verify the committed migrations (`20261207000000_init` and `20261221000000_enforce_media_post_same_org`):
 ```bash
 docker compose up -d
 npx prisma migrate status
@@ -63,27 +63,25 @@ npx prisma migrate status         # confirms "Database schema is up to date!"
 ## Current Implementation Status (21 Dec 2026, `main`)
 
 ### Implemented & Verified
-- **Foundation & PostgreSQL (Step 1):** Docker Compose PostgreSQL 16, Prisma 7 config, `npm run db:generate`, initial migration `20261207000000_init` applied and verified (11 tables incl. `_prisma_migrations`, 8 enums, 31 indexes, 19 foreign keys), Prisma Studio connectivity.
+- **Foundation & PostgreSQL (Step 1):** Docker Compose PostgreSQL 16, Prisma 7 config, `npm run db:generate`, both committed migrations (`20261207000000_init`, `20261221000000_enforce_media_post_same_org`) applied and verified (11 tables incl. `_prisma_migrations`, 8 enums, 32 indexes incl. `Media_organizationId_id_key`, 19 foreign keys, and `enforce_media_post_same_org_trigger` on `_MediaToPost`), Prisma Studio connectivity.
 - **Authentication & Sessions (Step 2):** Registration UI (`/register`) and login UI (`/login`) with Zod validation (password 10–128 chars), `bcryptjs` cost-12 hashing, atomic user + first `Organization` + `OWNER` membership creation, duplicate-email rejection, Auth.js v5 Credentials + JWT sessions (7-day `maxAge`, `HttpOnly`, `SameSite=Lax`), generic `"Invalid email or password."` error, logout HTTP/unit verification (clears session cookie and `sf_active_org`), `src/proxy.ts` optimistic cookie check + `no-store` cache headers, DAL DB revalidation for deleted users, authenticated redirect away from `/login` and `/register`.
-- **Workspaces & RBAC (baseline):** Create and switch `Organization` via Server Actions, `src/lib/permissions.ts` 4-role matrix (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`; `Approver` is the `post:approve` capability on `OWNER`/`ADMIN`), unit-tested.
-- **Automated checks verified on `main`:** `npm test` (7 files, 52 tests — 48 unit + 4 real PostgreSQL integration tests on `socialfusion_test`), `npm run lint`, `npm run typecheck`, `npm run build`.
+- **Multi-Tenant Security, Workspaces & RBAC (Step 3 / Stage B merged on `main`):** Centralized `src/lib/tenant.ts` (`TenantContext`, `TenantNotFoundError`/`TenantForbiddenError`, `parseOrgPreferenceCookie`, `scopeByOrg`/`scopeRecordByOrg`, `assertOrgMember`, `assertOrgSocialAccounts`, `assertOrgMedia`), hardened `src/lib/dal.ts` (`requireTenantContext`, `requireOrganizationAccess`, typed `TenantForbiddenError`), Zod `switchWorkspaceSchema`, `WorkspaceSwitcher` Radix dropdown fix, DB-level `_MediaToPost` same-organization trigger, and 4-role RBAC matrix (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`; `Approver` is the `post:approve` capability on `OWNER`/`ADMIN`).
+- **Automated checks verified on `main`:** `npm test` (**9 files, 76 tests** — 61 unit + 15 real PostgreSQL integration tests on `socialfusion_test`: 4 auth + 11 hostile-ID cross-tenant), `npm run lint`, `npm run typecheck`, `npm run build`.
 
-### Known Limitations & Pending Verification on `main`
-- Manual browser click-through of the logout dropdown (`UserMenu`) and browser Back-button behavior still needs verification.
+### Known Limitations & Pending Manual Verification on `main`
+- Manual browser click-through of registration, `WorkspaceSwitcher`, the logout dropdown (`UserMenu`), and browser Back-button behavior is still pending (`NOT VERIFIED` interactively).
 - Live HTTPS `Secure` / `__Secure-` cookie behavior has not been tested live (local verification ran over HTTP).
 - Authentication rate limiting / brute-force protection is not implemented.
 - Email verification and password recovery are not implemented.
-- Multi-tenant security has **not** yet received its full hostile-ID cross-tenant integration test suite on `main`.
 
 ### Planned Semester MVP (Not Yet Implemented)
-1. Full multi-tenant isolation hardening & hostile-ID cross-tenant integration test suite
-2. Demo social account connections (clearly labelled Demo Mode)
-3. Post composer with multi-target overrides & media references
-4. Per-platform content validation
-5. Approval workflow (submit, approve/reject with comment, reset on material edit)
-6. Scheduling (UTC instant + IANA timezone, reschedule/cancel)
-7. `DemoAdapter` execution (`DEMO_PUBLISHED`, **“Demo — not published”**, idempotency, retry rules, attempt history)
-8. Calendar & status dashboard backed by persisted workflow counts
+1. Demo social account connections (clearly labelled Demo Mode)
+2. Post composer with multi-target overrides & media references
+3. Per-platform content validation
+4. Approval workflow (submit, approve/reject with comment, reset on material edit)
+5. Scheduling (UTC instant + IANA timezone, reschedule/cancel)
+6. `DemoAdapter` execution (`DEMO_PUBLISHED`, **“Demo — not published”**, idempotency, retry rules, attempt history)
+7. Calendar & status dashboard backed by persisted workflow counts
 
 ### Deferred / Out of Semester MVP
 Billing and subscriptions, unified inbox/DMs, social listening, AI caption generation, mobile apps, white-labeling, advanced social analytics, multiple live platform integrations (at most one conditional live integration after proof of access), advanced invitations & enterprise administration, email notifications, email verification/password recovery, Google sign-in.
@@ -91,7 +89,7 @@ Billing and subscriptions, unified inbox/DMs, social listening, AI caption gener
 ## Project Structure
 ```text
 prisma/schema.prisma        Prisma 7 data model (connection URL in prisma.config.ts)
-prisma/migrations/          Committed SQL migrations (`20261207000000_init`)
+prisma/migrations/          Committed SQL migrations (`20261207000000_init`, `20261221000000_enforce_media_post_same_org`)
 src/app/(auth)/             Auth layout, /login and /register pages
 src/app/(dashboard)/        Authenticated app shell and /dashboard placeholder
 src/app/api/                Route handlers (/api/auth/[...nextauth], /api/health)
@@ -104,7 +102,7 @@ src/features/<other>/       Empty feature folders reserved for planned modules
 src/services/auth/          Password hashing (bcryptjs) and transactional registration
 src/services/workspace/     Organization creation, membership lookup, slug helpers
 src/schemas/                Zod validation schemas (auth, workspace)
-src/lib/                    db client, dal, permissions, validation, utils
+src/lib/                    db client, dal, tenant, permissions, validation, utils
 src/config/                 env validation, site + navigation config
 src/proxy.ts                Optimistic /dashboard session-cookie redirect + no-store header
 src/generated/prisma/       Generated Prisma 7 client (git-ignored)
@@ -120,7 +118,7 @@ Implemented models in `prisma/schema.prisma`:
 - `SocialAccount` (`mode`: `LIVE` | `DEMO`; `platform`: `YOUTUBE` | `INSTAGRAM` | `FACEBOOK` | `LINKEDIN` | `X`; nullable encrypted token columns reserved for future OAuth)
 - `Post` (`status`: `DRAFT` … `CANCELLED`)
 - `PostTarget` (composite FKs `(organizationId, postId)` and `(organizationId, socialAccountId)`; `DEMO_PUBLISHED` kept distinct from `PUBLISHED`)
-- `Media` (implicit `_MediaToPost` join table)
+- `Media` (`@@unique([organizationId, id])`; implicit `_MediaToPost` join table guarded by `enforce_media_post_same_org_trigger`)
 - `Approval` (composite FK `(organizationId, postId)`)
 - `AnalyticsSnapshot` (composite FK `(organizationId, socialAccountId)`)
 
