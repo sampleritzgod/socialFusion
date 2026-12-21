@@ -5,7 +5,8 @@ import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { getDb } from "@/lib/db";
 import { can, type Permission } from "@/lib/permissions";
-import { listMemberships, pickActiveMembership } from "@/services/workspace/workspace-service";
+import { parseOrgPreferenceCookie, TenantForbiddenError, TenantNotFoundError } from "@/lib/tenant";
+import { getMembershipRole, listMemberships, pickActiveMembership } from "@/services/workspace/workspace-service";
 
 /**
  * Data Access Layer. Every server-side read of "who is the user / which
@@ -33,10 +34,50 @@ export async function requireUser() {
 export const getOrgContext = cache(async () => {
   const user = await requireUser();
   const memberships = await listMemberships(getDb(), user.id);
-  const preferred = (await cookies()).get(ACTIVE_ORG_COOKIE)?.value;
+  const preferred = parseOrgPreferenceCookie((await cookies()).get(ACTIVE_ORG_COOKIE)?.value);
   const active = pickActiveMembership(memberships, preferred);
   return { user, memberships, active };
 });
+
+/**
+ * Returns a guaranteed non-null verified tenant context derived strictly from
+ * the authenticated session and current PostgreSQL memberships.
+ */
+export async function requireTenantContext() {
+  const ctx = await getOrgContext();
+  if (!ctx.active) {
+    throw new TenantNotFoundError("Workspace");
+  }
+  return {
+    user: ctx.user,
+    userId: ctx.user.id,
+    organizationId: ctx.active.organization.id,
+    organization: ctx.active.organization,
+    role: ctx.active.role,
+    memberships: ctx.memberships,
+  };
+}
+
+/**
+ * Verifies access to an explicit organization ID against PostgreSQL membership.
+ * Throws TenantNotFoundError when the ID is malformed or the user is not a member
+ * so foreign workspace existence is not leaked.
+ */
+export async function requireOrganizationAccess(organizationId: string, permission?: Permission) {
+  const user = await requireUser();
+  const validOrgId = parseOrgPreferenceCookie(organizationId);
+  if (!validOrgId) {
+    throw new TenantNotFoundError("Workspace");
+  }
+  const role = await getMembershipRole(getDb(), user.id, validOrgId);
+  if (!role) {
+    throw new TenantNotFoundError("Workspace");
+  }
+  if (permission && !can(role, permission)) {
+    throw new TenantForbiddenError();
+  }
+  return { user, userId: user.id, organizationId: validOrgId, role };
+}
 
 /**
  * Resolves the active organization and enforces a permission. Use in pages,
@@ -46,7 +87,13 @@ export async function requireOrgPermission(permission: Permission) {
   const ctx = await getOrgContext();
   if (!ctx.active) redirect("/dashboard");
   if (!can(ctx.active.role, permission)) {
-    throw new Error("Forbidden");
+    throw new TenantForbiddenError();
   }
-  return { user: ctx.user, organization: ctx.active.organization, role: ctx.active.role };
+  return {
+    user: ctx.user,
+    userId: ctx.user.id,
+    organizationId: ctx.active.organization.id,
+    organization: ctx.active.organization,
+    role: ctx.active.role,
+  };
 }

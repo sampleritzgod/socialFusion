@@ -239,6 +239,7 @@ model Media {
   uploadedBy   User?        @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
   posts        Post[]
 
+  @@unique([organizationId, id])
   @@index([organizationId, createdAt])
 }
 

@@ -5,9 +5,14 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { ACTIVE_ORG_COOKIE, requireUser } from "@/lib/dal";
 import { getDb } from "@/lib/db";
-import { createWorkspaceSchema } from "@/schemas/workspace";
+import { createWorkspaceSchema, switchWorkspaceSchema } from "@/schemas/workspace";
 import { createOrganizationWithOwner, getMembershipRole } from "@/services/workspace/workspace-service";
 import type { FormState } from "@/types/form";
+
+function field(formData: FormData, name: string): string {
+  const value = formData.get(name);
+  return typeof value === "string" ? value : "";
+}
 
 async function rememberActiveOrg(organizationId: string) {
   (await cookies()).set(ACTIVE_ORG_COOKIE, organizationId, {
@@ -21,7 +26,7 @@ async function rememberActiveOrg(organizationId: string) {
 
 export async function createWorkspaceAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const user = await requireUser();
-  const raw = { name: String(formData.get("name") ?? "") };
+  const raw = { name: field(formData, "name") };
   const parsed = createWorkspaceSchema.safeParse(raw);
   if (!parsed.success) {
     return { fieldErrors: z.flattenError(parsed.error).fieldErrors, values: raw };
@@ -35,10 +40,12 @@ export async function createWorkspaceAction(_prev: FormState, formData: FormData
 
 export async function switchWorkspaceAction(formData: FormData) {
   const user = await requireUser();
-  const organizationId = String(formData.get("organizationId") ?? "");
+  const parsed = switchWorkspaceSchema.safeParse({ organizationId: field(formData, "organizationId") });
+  if (!parsed.success) return;
+
   // Never trust the id: only switch to organizations the user belongs to.
-  const role = await getMembershipRole(getDb(), user.id, organizationId);
+  const role = await getMembershipRole(getDb(), user.id, parsed.data.organizationId);
   if (!role) return;
-  await rememberActiveOrg(organizationId);
+  await rememberActiveOrg(parsed.data.organizationId);
   revalidatePath("/dashboard");
 }

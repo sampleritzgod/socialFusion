@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import { Building2, Check, ChevronsUpDown, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -64,7 +64,16 @@ export function WorkspaceSwitcher({
   activeId: string | null;
 }) {
   const [createOpen, setCreateOpen] = useState(false);
+  const [switching, startSwitchTransition] = useTransition();
   const active = workspaces.find((w) => w.id === activeId);
+
+  function handleSwitch(organizationId: string) {
+    const fd = new FormData();
+    fd.set("organizationId", organizationId);
+    startSwitchTransition(() => {
+      void switchWorkspaceAction(fd);
+    });
+  }
 
   return (
     <>
@@ -79,16 +88,18 @@ export function WorkspaceSwitcher({
         <DropdownMenuContent align="start" className="w-64">
           <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
           {workspaces.map((w) => (
-            <form key={w.id} action={switchWorkspaceAction}>
-              <input type="hidden" name="organizationId" value={w.id} />
-              <DropdownMenuItem asChild>
-                <button type="submit" className="w-full">
-                  <span className="flex-1 truncate text-left">{w.name}</span>
-                  <span className="text-xs text-muted-foreground capitalize">{w.role.toLowerCase()}</span>
-                  {w.id === activeId ? <Check className="size-4" aria-label="Current workspace" /> : null}
-                </button>
-              </DropdownMenuItem>
-            </form>
+            <DropdownMenuItem
+              key={w.id}
+              disabled={switching}
+              onSelect={(e) => {
+                e.preventDefault();
+                handleSwitch(w.id);
+              }}
+            >
+              <span className="flex-1 truncate text-left">{w.name}</span>
+              <span className="text-xs text-muted-foreground capitalize">{w.role.toLowerCase()}</span>
+              {w.id === activeId ? <Check className="size-4" aria-label="Current workspace" /> : null}
+            </DropdownMenuItem>
           ))}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => setCreateOpen(true)}>
