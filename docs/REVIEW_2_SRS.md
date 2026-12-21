@@ -5,28 +5,29 @@
 **Review:** Review 2 — Requirement Analysis / SRS (online)
 **Prepared:** 21 Dec 2026 · **Version:** 1.0 (draft for guide review)
 
-> **Date check.** The reminder you received says Review 2 is on **24 Dec 2026** (the 26th is a holiday). `docs/OJT_PROJECT_BLUEPRINT.md` and the Review 1 deck still say 26 Dec. Use 24 Dec and confirm it against the official SOP / coordinator message.
+> **Date check.** The SOP lists Review 2 as **26 Dec 2026**. Use **24 Dec 2026 only if confirmed by the coordinator** (e.g., if 26 Dec is observed as a holiday).
 >
-> **Evidence rule.** Everything marked *Implemented* below was checked in this repository on 21 Dec 2026. Anything else is *Planned*. Signed work logs, guide signatures, company acceptance and user-feedback records are **not** in the repo and are listed as pending in §9.
+> **Evidence rule.** Status labels below distinguish **implemented**, **database verified**, **unit tested**, **integration tested**, **manually tested**, **planned**, and **deferred**. Everything marked verified below cites dated Step 1 / Step 2 execution evidence (21 Dec 2026) on `main`. Signed work logs, guide signatures, attendance, company acceptance, screenshots, and user-feedback records are **not** in the repo and are listed as pending in §9.
 
 ---
 
-## 0. Where the project stands today (21 Dec 2026)
+## 0. Where the project stands today (21 Dec 2026, `main`)
 
 | Item | Status | Evidence |
 |---|---|---|
-| Architecture, requirements, DB, API, roadmap documents | Done (draft) | `docs/*.md` |
-| Next.js 16 + TypeScript + Tailwind + Prisma 7 project | Implemented | `package.json`, `src/` |
-| Database schema (9 models, 8 enums) | Implemented as schema + migration SQL | `prisma/schema.prisma`, `prisma/migrations/20261207000000_init` |
-| Migration applied to a live PostgreSQL | **Not verified** — no database was available when the code was written | — |
-| Register, login, logout (Auth.js credentials, bcrypt, JWT cookie) | Implemented, **not yet tested end-to-end against a database** | `src/auth.ts`, `src/features/auth/` |
-| Workspace creation and switching, role matrix (Owner / Admin / Editor / Viewer) | Implemented, same caveat | `src/features/workspace/`, `src/lib/permissions.ts`, `src/lib/dal.ts` |
-| App shell: sidebar, top bar, dashboard placeholder | Implemented | `src/components/layout/`, `src/app/(dashboard)/` |
-| Unit tests | 22 passing (`npm test`, 21 Dec 2026) | `tests/` |
-| Lint / type-check | Clean (`npm run lint`, `npm run typecheck`, 21 Dec 2026) | — |
-| Posts, composer, approvals, calendar, media, scheduler/worker, Demo adapter, social OAuth | **Not started** (schema only) | — |
+| Architecture, requirements, DB, API, roadmap documents | Aligned draft (`docs/*.md`) | `README.md`, `docs/*.md` |
+| Next.js 16 + TypeScript + Tailwind + Prisma 7 project | **Implemented** | `package.json`, `src/` |
+| Database schema (9 models, 8 enums) + initial migration `20261207000000_init` | **Implemented & database verified (Step 1)** | Local PostgreSQL 16 (Docker Compose), `npm run db:deploy`, `prisma migrate status`, Prisma Studio connectivity; 11 tables (incl. `_prisma_migrations`), 8 enums, 31 indexes, 19 FKs |
+| Register, login, logout (Auth.js v5 Credentials, `bcryptjs` cost 12, JWT cookie) | **Implemented, database verified, unit tested, integration tested (Step 2)** | `src/auth.ts`, `src/features/auth/`, `src/services/auth/`; `auth.integration.test.ts` (4 tests on `socialfusion_test`), live HTTP/cookie checks (`HttpOnly`, `SameSite=Lax`, 7-day `maxAge`, generic error, `Max-Age=0` logout, deleted-user DB revalidation). **Manually tested:** *pending* (browser logout click-through & Back button); live HTTPS `Secure` cookie *not verified* |
+| Auth hardening gaps (rate limiting, email verification, password recovery) | **Planned / Deferred** | Rate limiting unimplemented; email verification & password recovery **deferred** |
+| Workspace creation & switching, 4-role RBAC matrix (`OWNER`/`ADMIN`/`EDITOR`/`VIEWER`) | **Implemented & unit tested** | `src/features/workspace/`, `src/lib/permissions.ts`, `src/lib/dal.ts`; `permissions.test.ts`, `workspace-service.test.ts`, `auth-actions-and-protection.test.ts` |
+| Full hostile-ID cross-tenant integration test suite | **Planned (pending on `main`)** | Not yet merged on `main` |
+| App shell: sidebar, top bar, dashboard placeholder | **Implemented** | `src/components/layout/`, `src/app/(dashboard)/` |
+| Automated checks (`main`) | **Unit + integration tested** | `npm test`: **7 files, 52 tests passing** (48 unit + 4 PostgreSQL integration on `socialfusion_test`); `npm run lint`, `npm run typecheck`, `npm run build` clean (21 Dec 2026) |
+| Demo social accounts, composer, approvals, calendar, media refs, scheduler, `DemoAdapter` | **Planned** (schema foundation only) | — |
+| Billing, inbox/DMs, social listening, AI captions, mobile app, white-label, advanced analytics, extra live integrations, email notifications, advanced invitations | **Deferred** | See `docs/PRODUCT_REQUIREMENTS.md` §5 |
 
-Overall: requirement analysis and design are ahead of implementation; the foundation and the identity/workspace slice are built. Do **not** describe publishing or scheduling as working at this review.
+Overall: Step 1 (PostgreSQL/Prisma) and Step 2 (authentication, session, logout HTTP/unit, protected routes) are verified on `main`. Do **not** describe publishing, approvals, scheduling, or social OAuth as working at this review, and do **not** describe manual browser logout click-through or live HTTPS cookies as verified.
 
 ---
 
@@ -127,14 +128,14 @@ flowchart LR
 
 | Increment | Content | Target review |
 |---|---|---|
-| 0 | Project foundation, schema, UI shell | Done |
-| 1 | Auth + workspace + roles | Implemented; DB verification pending |
-| 2 | Social accounts (Demo) + adapter interface | Review 5 |
-| 3 | Composer + media + validation | Review 5 |
-| 4 | Approval + scheduling + Demo worker + calendar (**end-to-end vertical slice**) | Review 5 (06 Feb) |
-| 5 | Dashboard, history, notifications, hardening | Review 6 |
-| 6 | Optional single live adapter | Only if access proven |
-| 7 | Test, fix, report | Review 7–8 |
+| 0 | Project foundation, schema, UI shell | Done (Step 1 verified) |
+| 1 | Auth + workspace + roles | Auth DB/unit/HTTP verified (Step 2); hostile-ID tenant suite pending |
+| 2 | Social accounts (Demo) + adapter interface | Planned (Review 5) |
+| 3 | Composer + media references + validation | Planned (Review 5) |
+| 4 | Approval + scheduling + `DemoAdapter` + calendar (**end-to-end vertical slice**) | Planned (Review 5, 06 Feb) |
+| 5 | Dashboard counts, history, notifications, hardening | Planned (Review 6) |
+| 6 | Optional single live adapter | Conditional (only if access proven) |
+| 7 | Test, fix, report | Planned (Review 7–8) |
 
 **Rules:** scope frozen at Review 2; stretch features cut before core workflow, tenant isolation or truthful status.
 
@@ -299,8 +300,8 @@ Alternate: email already used → field error; wrong credentials on sign-in → 
 #### 3.2 Functional requirements
 | ID | Requirement | Priority | Acceptance criterion | Status |
 |---|---|---|---|---|
-| FR-01 | Users register, sign in, sign out; app routes require a session | Must | Unauthenticated `/dashboard` redirects to `/login`; wrong password gives a generic error | Implemented* |
-| FR-02 | Every read/write is limited to workspaces the user belongs to and permitted by role | Must | A user from workspace A requesting B's record ID gets "not found" | Partial* (membership/role helpers + tests; not applied to post data yet) |
+| FR-01 | Users register, sign in, sign out; app routes require a session | Must | Unauthenticated `/dashboard` redirects to `/login`; wrong password gives a generic error | **Implemented, DB/unit/integration verified** (Step 2; manual browser logout pending; no rate limiting yet) |
+| FR-02 | Every read/write is limited to workspaces the user belongs to and permitted by role | Must | A user from workspace A requesting B's record ID gets "not found" | **Implemented & unit tested** (hostile-ID integration suite pending on `main`) |
 | FR-03 | Create/edit a draft with targets, media references and a timezone-aware schedule | Must | Saved draft appears in list and calendar | Planned |
 | FR-04 | Validate content per target before approval/scheduling | Must | Invalid target shows an actionable error and cannot be scheduled | Planned |
 | FR-05 | Submit for approval; approve/reject with comment; edits reset approval | Must | Actor, time and comment stored | Planned |
@@ -313,9 +314,9 @@ Alternate: email already used → field error; wrong credentials on sign-in → 
 | FR-12 | Upload, tag, search, reuse, safely delete media | Should | Delete blocked/warned when media is in use | Planned |
 | FR-13 | In-app notifications for approval requests and failures | Should | Notification links to the record | Planned |
 | FR-14 | Add Demo account; connect Live account via OAuth (conditional) | Must/Cond. | Demo account shows Demo badge; no tokens stored for Demo | Planned |
-| FR-15 | Create workspace, switch active workspace, assign member roles | Must | New workspace makes creator Owner; switching only to own memberships | Implemented* (role assignment UI planned) |
+| FR-15 | Create workspace, switch active workspace, assign member roles | Must | New workspace makes creator Owner; switching only to own memberships | **Implemented & unit tested** (role assignment UI **planned**; invitations **deferred**) |
 
-\* *Implemented in code, unit-tested with mocks; not yet verified against a running PostgreSQL.*
+*\* Auth & DB foundation verified via Step 1 and Step 2 (21 Dec 2026); see §0 for exact limitations.*
 
 #### 3.3 Business rules
 | ID | Rule |
@@ -345,8 +346,8 @@ Entities (current Prisma schema): User, Organization, OrganizationMember, Social
 ### 4. Traceability matrix
 | Requirement | Use case | Module | Test (planned/actual) |
 |---|---|---|---|
-| FR-01 | UC-01 | M1 | Password/permission unit tests (actual); login E2E (planned) |
-| FR-02, FR-15 | UC-02, UC-03 | M1 | Membership gate tests (actual); cross-tenant API tests (planned) |
+| FR-01 | UC-01 | M1 | Password/schema/action unit tests + 4 PostgreSQL integration tests + live HTTP checks (actual); manual browser logout click-through (pending) |
+| FR-02, FR-15 | UC-02, UC-03 | M1 | Permission & workspace unit tests (actual); hostile-ID cross-tenant integration tests (pending on `main`) |
 | FR-03, FR-04 | UC-06 | M3 | Composer validation tests (planned) |
 | FR-05 | UC-07, UC-08 | M4 | State-machine tests (planned) |
 | FR-06 | UC-09 | M5 | Timezone/DST tests (planned) |
@@ -388,22 +389,17 @@ Git branch → pull request → `npm run lint` → `npm run typecheck` → `npm 
 | 14 – 27 Feb | Testing, bug fixes, user feedback, screenshots, report draft | Review 7 |
 | 28 Feb – 05 Mar | Freeze, final report, signed logs, presentation | Review 8 |
 
-### 8.4 Team allocation (confirm the real team size with the guide)
-| Member | Ownership |
-|---|---|
-| A — Platform/core | Auth, tenancy, roles, schema/migrations, audit |
-| B — Product/UI | Dashboard, composer, approval, calendar, accessibility |
-| C — Scheduling/integrations | Adapter interface, Demo adapter, worker, idempotency/retries, optional live API |
-Shared: documentation, diagrams, test cases, work logs, presentation.
+### 8.4 Optional team allocation (confirm actual team size with the guide)
+Do not assume three developers or fixed ownership until confirmed. If a three-member group is approved, see `docs/THREE_MEMBER_TEAM_PLAN.md` for the optional vertical split across platform/core, product/UI, and scheduling/DemoAdapter. Otherwise execute stages **A–H** in `docs/FEATURE_ROADMAP.md` sequentially.
 
 ### 8.5 Risks and cut order
 | Risk | Level | Response |
 |---|---|---|
 | Platform access/review unavailable | High | Demo Mode is the primary path; live adapter optional |
 | Scope too large for Review 5 | High | MVP frozen at this review; vertical slice first |
-| Cross-tenant data leak | Medium / critical | Central authorization, composite FKs, hostile-ID tests |
+| Cross-tenant data leak | Medium / critical | Central authorization, composite FKs, hostile-ID tests (pending on `main`) |
 | Duplicate/late scheduled execution | Medium | Idempotency key, atomic claim, timezone tests |
-| Phase 1b not verified on a real DB | Medium | Verify before Review 2 (see §0) |
+| Manual browser logout / HTTPS cookie check pending | Low / medium | Run manual browser logout check; verify `Secure` cookie over HTTPS before deployment |
 | Worklog / signature gaps | Medium | Update weekly; both guides sign at each review |
 
 **Cut order:** analytics → email notifications → extra live platforms → invitations/advanced roles. Never cut: authentication, tenant isolation, approval → schedule → status flow, truthful Demo labelling, signed logs.

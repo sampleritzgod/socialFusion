@@ -1,76 +1,74 @@
 # SocialFusion — Feature Roadmap
 
-Assumption: ~16 weeks, 3 developers, 2-week sprints (aligns with the proposal's two-week review cycle). Adjust to the real OJT calendar (open question).
+**Status:** Aligned v0.2 (21 Dec 2026).  
+Mapped to the actual **OJT review timeline** and the **frozen 11-item semester MVP**. Does not assume a fixed team size, 2-week sprints, or unconfirmed ownership.
 
-## 1. Phases
+## 1. Core Build Order (A–H)
 
-| Phase | Weeks | Goal | Exit criteria |
+| Stage | Scope | Status on `main` (21 Dec 2026) | Exit Criteria |
 |---|---|---|---|
-| **0 – Foundation** | 1–2 | Repo, tooling, CI, DB, auth skeleton, design system | `pnpm dev` runs with Docker Compose; CI green (lint, typecheck, test); user can register/login |
-| **1 – Tenancy & RBAC** | 3–4 | Workspaces, members, invites, permission matrix, audit log | Cross-tenant test suite passes; role matrix tested |
-| **2 – Accounts & Adapters** | 5–7 | OAuth framework, token vault, Demo adapter, LinkedIn + YouTube live | Connect/disconnect/refresh works; tokens encrypted; Demo accounts work |
-| **3 – Publishing Core** | 6–9 | Composer, media library, post state machine, queue + worker, approvals | Scheduled post publishes (live or demo) with truthful status and retries |
-| **4 – Calendar & Dashboard** | 9–10 | Calendar, status dashboard, notifications | Reschedule via calendar; failures surface with reasons |
-| **5 – Meta + X + Hardening** | 10–12 | Facebook/Instagram (dev mode), X (demo/paid), security review, rate limits | Security checklist complete; MVP feature-freeze |
-| **6 – Analytics** | 12–14 | Metrics sync, Recharts dashboards | Per-account/post charts from real or demo-labelled data |
-| **7 – Polish & Delivery** | 14–16 | E2E tests, docs, deployment, demo script, final report | Deployed demo; test report; presentation |
-Phases 2/3 overlap: composer/worker are built against the Demo adapter before real adapters land.
+| **A. Foundation and authentication** | Next.js 16 + Prisma 7 + PostgreSQL 16 (Docker), committed migration, Auth.js v5 Credentials + JWT, register/login/logout, protected routes, DB user revalidation. | **Implemented**; DB, unit, and HTTP verified. *Manual browser logout click-through & live HTTPS cookie check pending.* | `npm test`, `lint`, `typecheck`, `build` green; user registers, logs in, accesses `/dashboard`, and logs out. |
+| **B. Tenant isolation and permissions** | `Organization` / `OrganizationMember`, workspace create/switch, 4-role RBAC (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`; `Approver` = `post:approve` capability), tenant-scoped helpers, hostile-ID cross-tenant integration tests. | **Partial** (DAL + RBAC + DB composite FKs implemented; hostile-ID cross-tenant integration suite & `_MediaToPost` same-org enforcement pending on `main`). | User A cannot read/update/delete Org B records or attach Org B accounts/media by guessing IDs; removed members lose access immediately. |
+| **C. Social account Demo Mode** | Create/list/disable clearly labelled `DEMO` accounts (`DEMO_MODE_ALLOWED=true`), no tokens stored, truthful connection status UI. | **Planned** (schema ready) | Demo accounts persist scoped to `organizationId` and display a Demo badge. |
+| **D. Composer and media references** | Post draft create/edit, multi-target selection, per-target overrides, per-target platform validation, media reference metadata (local/fixture first; Cloudinary optional). | **Planned** (schema ready) | Valid drafts persist with targets and media refs; invalid targets show actionable errors and block approval/scheduling. |
+| **E. Approval** | Submit (`PENDING_APPROVAL`), approve/reject with comment (comment mandatory on reject), actor/timestamp persistence, reset approval on material edits. | **Planned** (schema ready) | Only `post:approve` (`OWNER`/`ADMIN`) can decide; material edit resets approval. |
+| **F. Scheduling and DemoAdapter** | Schedule/reschedule/cancel (UTC instant + IANA timezone), adapter contract, `DemoAdapter` (`DEMO_PUBLISHED`, **“Demo — not published”**, no fake ID/URL), idempotency keys, atomic claim, retry rules, attempt history (`PublishAttempt`). | **Planned** (`DEMO_PUBLISHED` enum ready; `PublishAttempt` & timezone column planned) | Due demo target executes once, stays visibly demo-labelled, never becomes `PUBLISHED`, and passes DST/idempotency tests. |
+| **G. Calendar and dashboard** | Month/list calendar with filters & reschedule; dashboard showing persisted internal workflow counts (drafts, pending approval, upcoming, failures, connection health, demo vs live split). | **Dashboard shell implemented**; persisted counts & calendar **Planned** | Counts and calendar items match PostgreSQL exactly; zero fabricated social metrics. |
+| **H. Testing and report completion** | Regression, cross-tenant security tests, E2E walkthrough, manual browser verification, accessibility/responsive polish, screenshots, test report, final OJT submission pack. | **Planned** | Test report with real evidence, clean build, signed work logs (manual), final report & presentation ready. |
 
-## 2. Feature Dependency Graph
+## 2. Dependency Flow
 ```mermaid
 flowchart TD
-  F[Foundation: env, DB, CI] --> A[Auth]
-  A --> W[Workspaces + Membership]
-  W --> R[RBAC + Audit]
-  W --> I[Invitations + Email]
-  R --> SA[OAuth framework + Token vault]
-  SA --> DEMO[Demo adapter]
-  SA --> LIVE[Live adapters: LI, YT, Meta, X]
-  W --> M[Media library]
-  DEMO --> P[Post model + state machine]
-  M --> P
-  P --> Q[Queue + Worker + Sweeper]
-  Q --> AP[Approvals]
-  Q --> CAL[Calendar]
-  LIVE --> Q
-  Q --> N[Notifications]
-  Q --> AN[Analytics sync]
-  AN --> REP[Reports/export]
+  A[A. Foundation & Auth] --> B[B. Tenant Isolation & RBAC]
+  B --> C[C. Social Account Demo Mode]
+  C --> D[D. Composer & Media References]
+  D --> E[E. Approval Workflow]
+  E --> F[F. Scheduling & DemoAdapter]
+  F --> G[G. Calendar & Status Dashboard]
+  G --> H[H. Testing & Report Completion]
+  F -. conditional after proof of access .-> L[1 Live Official API Adapter]
 ```
 
-## 3. Priorities (MoSCoW)
-**Must (MVP):** auth, workspaces, RBAC, invitations, token vault, OAuth framework, Demo Mode, composer + validation, media library, scheduling worker w/ retries & idempotency, approvals, calendar, status dashboard, audit log, tests for core.
-**Should:** LinkedIn+YouTube live, Meta live (dev mode), in-app + email notifications, analytics v1 (YouTube/LinkedIn if API allows), carousels.
-**Could:** Google login, queue slots, CSV export, AI captions, theming.
-**Won't (this semester):** billing, inbox, TikTok, LinkedIn Pages, mobile app.
+## 3. Infrastructure & Live Integration Gates
+- **Conditional live integration:** Attempt **at most one** official live platform adapter (e.g., LinkedIn member posting) **only after** Stages A–G work end-to-end in Demo Mode *and* credentials, scopes, test accounts, and review requirements are proven via a dated spike. Never silently fall back from `LIVE` to `DEMO`.
+- **Redis + BullMQ:** Conditional only — adopt only if the deployment host and scheduling workflow genuinely require a persistent queue worker. PostgreSQL remains the source of truth; document a DB-backed scheduler otherwise.
+- **Cloudinary:** Optional — adopt only if hosted media uploads are needed and configured. Core composer and media reference flows must work with metadata/fixtures first.
 
-**Cut order if behind schedule:** analytics → email notifications → Meta live → X → YouTube live (keep LinkedIn + Demo).
+## 4. Frozen Scope Priority
+**MVP (Must — 11 items):**
+1. Authentication
+2. Organization/workspace creation and switching
+3. Multi-tenant isolation
+4. Four-role RBAC
+5. Demo social accounts
+6. Post composer
+7. Per-platform content validation
+8. Approval workflow
+9. Scheduling
+10. `DemoAdapter` (**“Demo — not published”**)
+11. Calendar and status dashboard (internal workflow counts)
 
-## 4. Sprint Breakdown (suggested)
-| Sprint | Deliverables |
-|---|---|
-| S1 (w1–2) | Scaffold, Prisma schema v1, Docker Compose, CI, Auth.js, layouts/design system, env validation, seed |
-| S2 (w3–4) | Workspaces, memberships, invites, RBAC matrix, audit log, workspace switcher, tenant-scoped repo helpers |
-| S3 (w5–6) | Crypto/token vault, OAuth state flow, adapter interface, Demo adapter, LinkedIn adapter, accounts UI; Cloudinary signed upload + media library |
-| S4 (w7–8) | Post/target model & state machine, composer UI + per-platform validation, BullMQ worker, sweeper, retries, YouTube adapter |
-| S5 (w9–10) | Approvals, calendar (DnD reschedule), dashboard, notifications, publish attempt history UI |
-| S6 (w11–12) | Meta adapters, X adapter (demo), security hardening, rate limits, token refresh job, MVP freeze |
-| S7 (w13–14) | Analytics sync + charts, E2E test suite, performance pass |
-| S8 (w15–16) | Deployment, docs, test report, demo script, buffer |
+**Supporting (Should, after core flow works):** lightweight audit/activity view, in-app notifications, media metadata reuse/safe-delete check.
 
-## 5. Testing Milestones
-| Milestone | Tests required |
-|---|---|
-| M0 (end S1) | CI pipeline; unit tests for env validation; smoke Playwright (landing + login) |
-| M1 (S2) | RBAC matrix unit tests (every role × permission); **cross-tenant isolation integration suite**; invite expiry/reuse tests |
-| M2 (S3) | Crypto tests (round-trip, tamper, key rotation); OAuth state tests (replay, expiry, wrong user); adapters tested with MSW fixtures; Demo adapter contract test |
-| M3 (S4) | Post state-machine tests (table-driven); worker tests: idempotency, double-claim, retry/backoff, rate-limit, Redis-loss recovery via sweeper; validation tests per platform |
-| M4 (S5) | E2E: register → workspace → demo account → compose → approve → schedule → published(demo) on calendar; approval reset-on-edit |
-| M5 (S6) | Security checklist (authz on all routes, rate limits, headers, secret scan); manual live-API smoke checklist with test accounts |
-| M6 (S7) | Analytics ingestion tests; accessibility scan (axe) on core pages; load test of calendar endpoint |
-| M7 (S8) | Full regression, coverage report (target ≥70% services), written test report for submission |
+**Deferred / Out of semester MVP:** billing and subscriptions, unified inbox/DMs, social listening, AI caption generation, mobile apps, white-labeling, advanced social analytics, multiple live platform integrations, advanced invitations & enterprise admin, email notifications, email verification & password recovery, Google sign-in.
 
-CI gates: lint, typecheck, unit+integration (Postgres+Redis service containers), Playwright on main/PR to main, `pnpm audit`.
+## 5. OJT Review Alignment
+Exact dates follow the official SOP (confirm Review 2 date — 24 Dec vs 26 Dec 2026 — with the coordinator):
+- **Review 1 (12 Dec 2026):** Problem statement, scope, tools, timeline.
+- **Review 2 (26 Dec SOP; 24 Dec 2026 only if confirmed by coordinator):** Feasibility, users, modules, process model, use cases, SRS.
+- **Review 3 (09 Jan 2027):** Architecture, UML/DFD/ERD, data dictionary, API contracts — align with Stages A–C.
+- **Review 4 (23 Jan 2027):** Wireframes, module design, form/report layouts — align with Stages C–G.
+- **Review 5 (06 Feb 2027, midterm):** Working end-to-end Demo Mode vertical slice (Stages A–G).
+- **Review 6 (13 Feb 2027):** Integrated MVP, test strategy, conditional live-adapter spike decision.
+- **Review 7 (27 Feb 2027):** Regression & security test report, bug fixes, real user feedback, draft final report.
+- **Review 8 (05 Mar 2027):** Final report, source, signed logs, plagiarism report, certificate, viva.
 
-## 6. Definition of Done
-Code reviewed (1 approval), tests added, types/lint clean, docs/API spec updated, no secrets, tenant isolation considered, works in Demo Mode, error states handled.
+## 6. Testing Milestones
+- **Current baseline on `main` (21 Dec 2026):** `npm test` (7 files, 52 tests — 48 unit + 4 PostgreSQL auth integration tests on `socialfusion_test`), `npm run lint`, `npm run typecheck`, `npm run build` all passing.
+- **Stage B gate:** Real PostgreSQL hostile-ID cross-tenant integration tests (read/update/delete, foreign account/media attach, removed member, dual-membership switching).
+- **Stage D–E gate:** Per-target validation unit tests; approval state machine, permission denial, mandatory rejection comment, and reset-on-edit tests.
+- **Stage F gate:** `DemoAdapter` contract tests (`DEMO_PUBLISHED`, no fake ID/URL), adapter registry (`LIVE` never falls back to `DEMO`), idempotency, atomic claim, retry classification, UTC/DST timezone tests.
+- **Stage G–H gate:** Dashboard count reconciliation against PostgreSQL, full end-to-end Demo Mode walkthrough, manual browser verification (including logout & Back button), responsive/accessibility checks.
+
+## 7. Definition of Done
+Feature works end-to-end with persisted state; server-side auth, tenant scoping, and RBAC enforced; loading/empty/error/disabled states handled; relevant tests added and run; `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` reported accurately; Demo Mode clearly labelled **“Demo — not published”**; docs updated; diff clean of secrets and unrelated edits.

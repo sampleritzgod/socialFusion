@@ -1,74 +1,42 @@
-# SocialFusion — Three-Member Team Plan
+# SocialFusion — Three-Member Team Plan (Optional Reference)
 
-Ownership is by **vertical area** with clear interfaces, so developers can work in parallel. Every member also writes tests for their own code.
+> **Status: Optional reference allocation — team size, sprints, and ownership are NOT confirmed.**  
+> Do not assume three developers, two-week sprints, or assigned ownership until confirmed with the faculty/industry guides. If working solo or in a two-person team, follow the sequential **A–H** build order in [docs/FEATURE_ROADMAP.md](FEATURE_ROADMAP.md) and cut deferred/conditional scope first.
 
-## 1. Developer A — Platform Core, Identity & Tenancy (Backend lead)
-- Repo scaffold, TypeScript/ESLint config, env module, Docker Compose, Prisma schema & migrations, seed
-- Auth.js (credentials, Google), email verification/reset, session handling
-- Workspaces, memberships, invitations, RBAC permission matrix, `withApi` wrapper, tenant-scoped repo helpers
-- Audit log, rate limiting, security headers, error envelope
-- Cross-tenant isolation test suite
-- Database design owner; schema change reviewer
-- **Key interfaces owned:** `Ctx`, `withApi`, `can()`, Prisma schema
-- Phases: 0, 1, then security hardening (5)
+## 1. Purpose
+This file is preserved as a reference breakdown in case a three-member OJT group is approved (the SOP allows up to three students at the same organization working on the same modules). It has been aligned with the actual repository stack and frozen semester MVP.
 
-## 2. Developer B — Frontend, UX & Content Experience
-- Design system (shadcn/ui theme), app shell, workspace switcher, responsive layouts, accessibility
-- Auth pages, onboarding, team/settings pages
-- Composer (per-platform previews & validation messages), media library UI, posts list, approval UI
-- Calendar (month/week, drag-to-reschedule), dashboard, notifications UI, analytics charts (Recharts)
-- TanStack Query hooks and API client typed from Zod schemas
-- Playwright E2E tests for UI flows; axe accessibility checks
-- **Key interfaces owned:** shared Zod form schemas (`src/lib`), UI component library
-- Works against mock handlers/Demo adapter until real endpoints land
+## 2. Suggested Vertical Areas (If 3 Members Are Confirmed)
 
-## 3. Developer C — Integrations, Queue & Publishing Engine
-- Crypto/token vault (AES-256-GCM, key rotation), OAuth start/callback framework, `OAuthState`
-- Platform adapter interface + registry, **Demo adapter**, LinkedIn, YouTube, Meta (FB/IG), X adapters
-- BullMQ queues, publish worker, sweeper, retry/backoff, token-refresh job, idempotency, post state machine
-- Cloudinary signed upload + webhook
-- Analytics sync jobs (Phase 6)
-- MSW-based platform fixtures; worker reliability tests; manual live-API smoke checklist
-- Platform app registrations (Google Cloud, Meta, LinkedIn, X), app-review submission materials
-- **Key interfaces owned:** `PlatformAdapter`, job payload schemas, `PostService` state transitions
+### Area A — Platform Core, Identity & Tenancy
+- Prisma 7 schema & migrations, Docker Compose PostgreSQL 16, `prisma.config.ts`, `src/config/env.ts`
+- Auth.js v5 (Credentials + JWT, `bcryptjs`), `src/lib/dal.ts`, `src/lib/permissions.ts`, tenant scoping
+- `Organization` / `OrganizationMember` management & 4-role RBAC (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`; `Approver` = `post:approve` capability)
+- Hostile-ID cross-tenant integration tests (against `socialfusion_test`)
+- *Deferred (do not pull ahead of MVP):* Google sign-in, email verification/password reset, advanced invitations, auth rate-limiting refinements beyond basic protection
 
-## 4. Shared Responsibilities
-| Area | Rule |
-|---|---|
-| Code review | Every PR needs ≥1 review from a different member; cross-area PRs reviewed by the area owner |
-| API contract | Backend (A/C) and frontend (B) agree on Zod schemas + `API_DESIGN.md` **before** implementing; changes via PR touching the doc |
-| Testing | Authors write unit/integration tests; B owns E2E; C owns worker tests; A owns isolation/RBAC tests |
-| Security | No secrets in repo; `.env.example` kept current; secret scanning in CI; everyone follows the engineering rules (official APIs only, never fake success) |
-| Documentation | Update docs with the change; maintain ADRs in `docs/adr/` for decisions D-1…D-10 |
-| Project management | GitHub Projects board; 2-week sprints; weekly sync + sprint review/retro; rotating "integration captain" each sprint (merges `develop`, runs smoke test) |
-| Worklog | Weekly OJT worklog entries per member (needed for guide sign-off) |
-| Demo prep | Joint ownership of demo script and final report; each writes the section on their area |
-| Pairing | A↔C on post/publish state machine; B↔A on auth/tenant UI; B↔C on composer validation |
+### Area B — Frontend, UX & Content Experience
+- App shell, Tailwind CSS 4 + Radix/shadcn-style primitives, responsive layouts, accessibility
+- Auth pages, workspace switcher, dashboard with persisted internal workflow counts
+- Post composer (target selection, overrides, per-target validation UI, media references)
+- Approval review UI and month/list calendar with filters & reschedule interactions
+- Loading, empty, error, disabled, permission-denied, and **“Demo — not published”** states
 
-Rotation: in Sprint 4+ each member takes one cross-area ticket per sprint to avoid knowledge silos (bus factor).
+### Area C — Workflow Engine, DemoAdapter & Conditional Integrations
+- Post lifecycle state machine, approval reset-on-edit, UTC + IANA timezone scheduling
+- Platform adapter contract + registry (`DEMO` → `DemoAdapter`; `LIVE` → real adapter; no silent fallback)
+- `DemoAdapter` (`DEMO_PUBLISHED`, no fake ID/URL), idempotency keys, atomic claim, bounded retries, attempt history
+- *Conditional only (after MVP works & feasibility proven):* one official live API adapter, Redis/BullMQ persistent worker, Cloudinary signed uploads
 
-## 5. Git Branching Strategy
-Lightweight GitHub Flow with a protected integration branch.
+## 3. Shared Responsibilities (Applicable to Any Team Size)
+- **Single source of truth:** Follow `AGENTS.md`, `prisma/schema.prisma`, `src/lib/permissions.ts`, and `docs/FEATURE_ROADMAP.md`.
+- **Verification before merge:** Run `npm test`, `npm run lint`, `npm run typecheck`, and `npm run build` and report exact results.
+- **Git workflow:** Feature branches + PRs (do not commit directly to `main`). Do not assume a `develop` branch, `CODEOWNERS`, or active GitHub Actions CI exist unless configured.
+- **Security & Demo truthfulness:** Official APIs only; never leak secrets/tokens; never present `DEMO_PUBLISHED` as real `PUBLISHED`; never fabricate metrics.
+- **OJT evidence:** Maintain genuine dated work logs and obtain guide signatures at each review. Never fabricate attendance, signatures, screenshots, or feedback.
 
-```
-main        ← production/demo; protected; tagged releases (v0.1-midterm, v1.0-final)
- └─ develop ← integration branch; protected; CI must pass
-     ├─ feature/<area>-<short-desc>   e.g. feature/auth-credentials-login
-     ├─ fix/<short-desc>
-     ├─ chore/<short-desc>
-     └─ docs/<short-desc>
- hotfix/<desc> ← from main, merged to main and develop
-```
-Rules:
-- No direct pushes to `main`/`develop`; PRs only, **squash merge**, branch auto-deleted.
-- Branches live ≤ 3 days where possible; rebase on `develop` before opening PR.
-- Conventional Commits: `feat(auth): …`, `fix(worker): …`, `docs: …`, `test: …`, `chore: …`. Scope = module.
-- PR template: summary, linked issue, screenshots, test evidence, checklist (tenant isolation, permissions, Demo Mode, docs).
-- `develop → main` at sprint end after regression run; tag release.
-- DB migrations: one migration per PR; conflicts resolved by the schema owner (A); never edit applied migrations.
-- CODEOWNERS: `prisma/` and `src/server/security/` → A; `src/components/`, `src/app/(app)/` → B; `src/server/platforms/`, `src/worker/`, `src/server/queue/` → C.
-- CI on PR: install, lint, typecheck, unit/integration (Postgres+Redis services), build; Playwright on PRs to `main`.
-
-## 6. Workload Balance Notes
-- Early phases are heavy for A; B starts with design system + mock-driven UI; C starts with crypto, adapter interface and Demo adapter, so all three are productive from week 1.
-- Phase 3 (publishing) is the critical path: C owns the engine, B the composer, A the permissions/approval rules.
+## 4. Actual Repository Conventions (Reference)
+- **Package manager:** `npm` (not `pnpm`)
+- **Structure:** `src/app/`, `src/components/`, `src/features/`, `src/services/`, `src/schemas/`, `src/lib/`, `src/config/`, `src/proxy.ts`
+- **Tests:** Vitest 5 (`tests/`, with `socialfusion_test` for PostgreSQL integration tests)
+- **Model names:** `Organization`, `OrganizationMember`, `SocialAccount`, `Post`, `PostTarget`, `Media`, `Approval`, `AnalyticsSnapshot`

@@ -4,7 +4,12 @@
 **Product name:** SocialFusion  
 **Programme:** BCA (Hons.) / B.Sc. IT (Hons.), Semester VIII  
 **Academic year:** 2026–2027  
-**Status:** Draft for faculty / industry guide approval. Confirm the final title, organization, modules, and team members with the guides before submitting.
+**Status:** Draft for faculty / industry guide approval (documentation aligned 21 Dec 2026). Confirm the final title, organization, modules, Review 2 date, and team members with the guides before submitting.
+
+> **Current Verification Snapshot (21 Dec 2026, `main`):**
+> - **Implemented & database/unit/HTTP verified (Steps 1–2):** Local PostgreSQL 16 (Docker Compose), Prisma 7 configuration, initial committed migration (`20261207000000_init`), Prisma Studio connectivity, registration/login/logout (HTTP & unit), `bcryptjs` password hashing, atomic `User` + `Organization` + `OWNER` membership creation, protected routes, DB user revalidation, workspace create/switch, 4-role RBAC matrix (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`). Automated checks on `main`: `npm test` (7 files, 52 tests — 48 unit + 4 PostgreSQL integration on `socialfusion_test`), `npm run lint`, `npm run typecheck`, `npm run build` all passing.
+> - **Not yet verified / unimplemented on `main`:** Manual browser logout click-through, live HTTPS `Secure` cookie behavior, auth rate limiting, email verification/password recovery, hostile-ID cross-tenant integration suite, social accounts/DemoAdapter, composer, approvals, scheduling, calendar, and analytics.
+> - **Academic records still pending:** Signed work logs, guide approvals, attendance, company acceptance letter, screenshots, and user feedback are **not** in this repository and must never be fabricated.
 
 ## 1. Immediate OJT compliance
 
@@ -54,49 +59,44 @@ SocialFusion addresses this coordination gap with a tenant-scoped workflow and a
 
 ## 5. Scope
 
-### In scope — semester MVP
+### In scope — frozen semester MVP (11 core items)
 
-- Email/password authentication and a user profile.
-- Create one or more workspaces; invite or add members if time permits.
-- Workspace roles and server-side authorization.
-- Tenant-scoped posts, media, approvals, social-account metadata, and activity history.
-- Post composer with title/body, target account(s), optional media, scheduled time, timezone, and per-target copy.
-- Validation for required fields and basic platform-specific text/media constraints.
-- Draft → Pending Approval → Approved → Scheduled → Publishing → Published / Failed / Partially Failed / Cancelled workflow.
-- Approval request, approve/reject, comment, and reset approval when material content changes.
-- Month/list calendar for drafts and scheduled items; rescheduling of scheduled items.
-- A worker/queue or a clearly documented database-backed scheduler to process due jobs.
-- Retry policy for transient failures, no blind retry for permanent errors, idempotency key, and per-target attempt history.
-- Media library with upload, metadata, search/tagging, and safe deletion checks (provider-backed upload only if configured).
-- Demo adapter and seeded demo accounts; visible labels on all simulated outcomes.
-- Dashboard counts for drafts, pending approvals, upcoming posts, failures, and connection health.
-- Responsive interface, accessible core controls, error/empty/loading states.
-- Documentation, diagrams, test cases, test report, deployment/demo instructions, and source control.
+1. Authentication (email/password registration, login, logout, protected routes).
+2. Organization/workspace creation and switching.
+3. Multi-tenant isolation (`organizationId` scoping, verified memberships, hostile-ID tests).
+4. Four-role RBAC (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`; `Approver` = `post:approve` capability on `OWNER`/`ADMIN`).
+5. Demo social accounts (`mode = DEMO`, no OAuth tokens, gated by `DEMO_MODE_ALLOWED=true`).
+6. Post composer (title/body, target account(s), optional media references, per-target text overrides).
+7. Per-platform content validation with actionable per-target errors.
+8. Approval workflow (submit, approve/reject with comment, reset approval on material edit).
+9. Scheduling (schedule/reschedule/cancel; UTC instant stored + IANA timezone preserved).
+10. `DemoAdapter` execution (`DEMO_PUBLISHED`, visibly labelled **“Demo — not published”**, idempotency, bounded retries for transient errors, attempt history).
+11. Calendar and status dashboard showing persisted internal workflow counts (drafts, pending approvals, upcoming posts, failures, connection health, demo vs live split).
+
+Supporting items (as time permits after core flow works): basic media metadata/tagging/safe-delete check, lightweight audit/activity history, and in-app notifications.
 
 ### Conditional stretch scope
 
-- A single official live adapter, selected only after a proof-of-access spike. Prefer the least approval-dependent path available to the student team. LinkedIn member posting requires `w_member_social`; organization posting has additional organization permissions and roles. Meta requires the correct professional account/app path and permissions. YouTube upload is feasible but includes OAuth and quota/project constraints.
-- Real OAuth connection and token refresh/revocation for the selected platform.
-- Basic analytics only when accessible via the selected API; otherwise display internal workflow counts, never fabricated social metrics.
-- Email notifications, downloadable CSV report, and accessibility polish beyond core flows.
+- A single official live adapter, selected only after a proof-of-access spike. Prefer the least approval-dependent path available (e.g., LinkedIn personal profile posting via `w_member_social`).
+- Redis + BullMQ persistent worker or Cloudinary uploads **only if** the deployment host and workflow justify them.
 
-### Explicitly out of scope for the semester MVP
+### Deferred / out of scope for the semester MVP
 
-- Billing/subscriptions, multi-plan entitlements, and public customer onboarding.
-- Unified inbox, comment/DM management, social listening, AI caption generation, mobile app, white-labeling, and broad analytics suite.
-- Guaranteed publishing to Instagram, Facebook, LinkedIn, YouTube, and X simultaneously.
-- TikTok, Stories, X live publishing unless access is proven and approved early, and organization/page publishing that depends on unavailable elevated access.
+- Billing and subscriptions, multi-plan entitlements, and public customer onboarding.
+- Unified inbox and DMs, comment management, social listening, AI caption generation, mobile applications, white-labeling, and advanced social analytics / external metrics sync.
+- Multiple live platform integrations or guaranteed simultaneous publishing across YouTube, Instagram, Facebook, LinkedIn, and X.
+- Advanced invitations and enterprise administration, email notifications, email verification, password recovery, and Google sign-in.
 - Claims of production-grade availability or compliance certification.
 
 ## 6. Users, roles, and main use cases
 
 | Role | Core permissions |
 |---|---|
-| Owner | Workspace settings, members/roles, connected accounts, all content, audit view |
-| Admin | Manage members/accounts and all content, except ownership transfer if excluded |
-| Editor | Create/edit drafts, upload/select media, request approval, view schedule |
-| Approver | Review assigned/pending content, approve or reject with a comment, view schedule |
-| Viewer (optional MVP) | Read-only access to approved/scheduled content and reports |
+| Owner (`OWNER`) | All permissions including `org:update`, `member:manage`, `account:manage`, `post:write`, `post:approve`, `media:write`, `read` |
+| Admin (`ADMIN`) | `member:manage`, `account:manage`, `post:write`, `post:approve`, `media:write`, `read` (no `org:update`) |
+| Editor (`EDITOR`) | `post:write`, `media:write`, `read` |
+| Viewer (`VIEWER`) | `read` only |
+| Approver *(capability, not a stored role)* | Currently modelled via the `post:approve` permission held by `OWNER` and `ADMIN` |
 
 Primary use cases: register/sign in; create/select workspace; create a draft; attach media; select targets; submit for approval; approve/reject; schedule/reschedule/cancel; view calendar; inspect publish result and attempt history; manage members and account connection health.
 
@@ -138,21 +138,23 @@ Primary use cases: register/sign in; create/select workspace; create a draft; at
 6. **Calendar & Dashboard:** filtered views and aggregate status counts.
 7. **Audit & Notifications:** actor/action/record/time history and in-app alerts.
 
-### Initial entity relationship sketch
+### Entity relationship sketch (implemented vs planned)
+
+Implemented Prisma models on `main`: `User`, `Organization`, `OrganizationMember`, `SocialAccount`, `Post`, `PostTarget`, `Media` (implicit `_MediaToPost`), `Approval`, `AnalyticsSnapshot`. Planned future additions (not in schema yet): `PublishAttempt`, `AuditLog`, `Notification`, and optional `Invitation`/`OAuthState`. See [docs/DATABASE_DESIGN.md](DATABASE_DESIGN.md) for the exact implemented schema.
 
 ```mermaid
 erDiagram
-  USER ||--o{ MEMBERSHIP : joins
-  ORGANIZATION ||--o{ MEMBERSHIP : contains
+  USER ||--o{ ORGANIZATION_MEMBER : joins
+  ORGANIZATION ||--o{ ORGANIZATION_MEMBER : contains
   ORGANIZATION ||--o{ SOCIAL_ACCOUNT : owns
   ORGANIZATION ||--o{ POST : owns
   POST ||--o{ POST_TARGET : targets
   SOCIAL_ACCOUNT ||--o{ POST_TARGET : receives
-  POST ||--o{ POST_MEDIA : uses
-  MEDIA ||--o{ POST_MEDIA : referenced
+  POST }o--o{ MEDIA : "_MediaToPost"
   POST ||--o{ APPROVAL : reviewed
-  POST_TARGET ||--o{ PUBLISH_ATTEMPT : executes
-  ORGANIZATION ||--o{ AUDIT_EVENT : records
+  SOCIAL_ACCOUNT ||--o{ ANALYTICS_SNAPSHOT : measures
+  POST_TARGET ||--o{ PUBLISH_ATTEMPT : "executes (planned)"
+  ORGANIZATION ||--o{ AUDIT_EVENT : "records (planned)"
 ```
 
 Keep tenant identifiers on tenant-owned rows and use composite foreign keys or equivalent constraints where practical. Every service must derive workspace authorization from the authenticated membership, not trust an `organizationId` supplied by the browser.
@@ -196,7 +198,7 @@ The Semester SOP says 15–16 weeks, 32 hours per week, and 16 credits. It sched
 |---|---|---|
 | **By 04 Dec 2026 — prerequisite (overdue as of 06 Dec)** | Enrollment form first; project title/profile form second; acceptance letter via company-domain email and verified PDC hard copy; one group submission, max three at same organization/same modules. | Contact coordinator/PDC immediately about late submission. Obtain confirmed organization, title, module breakdown, guides, and written acceptance before relying on this plan. |
 | **12 Dec — Review 1, offline** | Definition, description, current work environment, problem/need, proposed system/features, scope, outcomes, tools, timeline. | Approved charter and title; user/problem evidence; scope in/out; initial competitor scan; stack rationale; risk register; milestone plan; initial workflow sketch. |
-| **26 Dec — Review 2, online** | Feasibility, users, modules, process model, hardware/software, use cases, SRS. | Freeze MVP requirements and acceptance criteria; use-case narratives; feasibility table; hardware/software needs; process model and updated risk/permissions evidence. |
+| **26 Dec — Review 2, online *(use 24 Dec 2026 only if confirmed by coordinator)*** | Feasibility, users, modules, process model, hardware/software, use cases, SRS. | Freeze MVP requirements and acceptance criteria; use-case narratives; feasibility table; hardware/software needs; process model and updated risk/permissions evidence. |
 | **09 Jan 2027 — Review 3, offline** | Scenarios, UML/structured diagrams, ER diagram, data dictionary, architecture, database design. | Use-case/activity/sequence/class diagrams; ERD and data dictionary; tenancy and permission design; API contracts; migration/schema draft. |
 | **23 Jan — Review 4, online** | UI/wireframes, module-wise design, forms, reports. | Wireframes for sign-in, dashboard, composer, approval, calendar, connection status; form/error states; report/dashboard layouts; demo scripts. |
 | **06 Feb — Review 5, offline, midterm** | 60% implementation, business logic, module implementation and presentation. | Working vertical slice: sign-in/workspace, draft, approval, schedule, DemoAdapter execution, calendar/status. Show database records and artifact evidence; no fake live success. |
@@ -221,9 +223,9 @@ At the SOP target of 32 hours/week across 15–16 weeks, the plan represents **4
 | Feb 14–27 | Stabilize, test, fix, gather user feedback, capture screenshots, draft report and bibliography. |
 | Feb 28–Mar 05 | Feature freeze; final verification, report formatting, signed work logs, presentation and viva prep. |
 
-## 13. Three-person allocation (if applicable)
+## 13. Optional role allocation (only if team size is confirmed)
 
-Confirm actual team size before assigning work. If a valid three-member group is approved, divide by vertical ownership while sharing integration and documentation:
+Confirm actual team size before assigning work; do not assume three developers or two-week sprints. See [docs/THREE_MEMBER_TEAM_PLAN.md](THREE_MEMBER_TEAM_PLAN.md) for the optional reference breakdown if a valid three-member group is approved:
 
 | Member | Primary ownership | Shared evidence |
 |---|---|---|
