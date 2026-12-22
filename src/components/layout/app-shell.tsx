@@ -1,9 +1,13 @@
+import { connection } from "next/server";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
 import { getOrgContext } from "@/lib/dal";
 
 /** Authenticated shell. Reads the session, so it must render inside <Suspense>. */
 export async function AppShell({ children }: { children: React.ReactNode }) {
+  // Defer Auth.js session check (which can mint a CSRF token with crypto.getRandomValues())
+  // to request time so it is never prerendered or shared across visitors.
+  await connection();
   const { user, memberships, active } = await getOrgContext();
 
   return (
