@@ -107,7 +107,7 @@ export function PasswordField({
           aria-pressed={visible}
           aria-label="Show password"
           onClick={() => setVisible((v) => !v)}
-          className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+          className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-150 hover:bg-secondary hover:text-foreground"
         >
           {visible ? <EyeOff className="size-4" aria-hidden /> : <Eye className="size-4" aria-hidden />}
         </button>

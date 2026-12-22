@@ -1,51 +1,60 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-/* SocialFusion design tokens: neutral slate palette + one indigo brand accent. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* SocialFusion design tokens: Midnight Emerald palette with Dark Mode Elevation. */
 :root {
-  --background: oklch(0.985 0.002 250);
-  --foreground: oklch(0.21 0.02 265);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.21 0.02 265);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.21 0.02 265);
-  --primary: oklch(0.52 0.21 275);
-  --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.96 0.005 255);
-  --secondary-foreground: oklch(0.3 0.02 265);
-  --muted: oklch(0.96 0.005 255);
-  --muted-foreground: oklch(0.5 0.02 260);
-  --accent: oklch(0.95 0.03 275);
-  --accent-foreground: oklch(0.35 0.15 275);
-  --destructive: oklch(0.577 0.22 27);
-  --warning: oklch(0.75 0.15 75);
-  --border: oklch(0.92 0.005 255);
-  --input: oklch(0.9 0.006 255);
-  --ring: oklch(0.52 0.21 275);
-  --sidebar: oklch(1 0 0);
+  --background: #F4F8F6;
+  --foreground: #071D16;
+  --card: #FFFFFF;
+  --card-foreground: #071D16;
+  --popover: #FFFFFF;
+  --popover-foreground: #071D16;
+  --primary: #174D38;
+  --primary-hover: #0E3B2E;
+  --primary-foreground: #FFFFFF;
+  --secondary: #EBF3EF;
+  --secondary-foreground: #071D16;
+  --muted: #EBF3EF;
+  --muted-foreground: #4C665C;
+  --accent: #D6F7E8;
+  --accent-foreground: #0E3B2E;
+  --success: #2E7D5B;
+  --warning: #B57326;
+  --destructive: #C24949;
+  --border: #DCE8E2;
+  --input: #CCDDD5;
+  --ring: #2E7D5B;
+  --sidebar: #FAFCFB;
+  --glow: rgba(46, 125, 91, 0.11);
   --radius: 0.625rem;
 }
 
 .dark {
-  --background: oklch(0.16 0.01 265);
-  --foreground: oklch(0.96 0.005 255);
-  --card: oklch(0.2 0.012 265);
-  --card-foreground: oklch(0.96 0.005 255);
-  --popover: oklch(0.2 0.012 265);
-  --popover-foreground: oklch(0.96 0.005 255);
-  --primary: oklch(0.65 0.19 275);
-  --primary-foreground: oklch(0.15 0.02 265);
-  --secondary: oklch(0.26 0.012 265);
-  --secondary-foreground: oklch(0.96 0.005 255);
-  --muted: oklch(0.26 0.012 265);
-  --muted-foreground: oklch(0.7 0.015 260);
-  --accent: oklch(0.3 0.06 275);
-  --accent-foreground: oklch(0.92 0.05 275);
-  --destructive: oklch(0.65 0.2 25);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 14%);
-  --ring: oklch(0.65 0.19 275);
-  --sidebar: oklch(0.19 0.012 265);
+  --background: #070E0C;
+  --foreground: #EDF7F3;
+  --card: #0E1A16;
+  --card-foreground: #EDF7F3;
+  --popover: #11211C;
+  --popover-foreground: #EDF7F3;
+  --primary: #2E7D5B;
+  --primary-hover: #38926C;
+  --primary-foreground: #FFFFFF;
+  --secondary: #142620;
+  --secondary-foreground: #EDF7F3;
+  --muted: #142620;
+  --muted-foreground: #8FAEA2;
+  --accent: #103227;
+  --accent-foreground: #5EBE97;
+  --success: #5EBE97;
+  --warning: #E5A952;
+  --destructive: #E56B6F;
+  --border: rgba(214, 247, 232, 0.10);
+  --input: rgba(214, 247, 232, 0.15);
+  --ring: #5EBE97;
+  --sidebar: #0A1411;
+  --glow: rgba(94, 190, 151, 0.14);
 }
 
 @theme inline {
@@ -56,6 +65,7 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -63,8 +73,9 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
+  --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-destructive: var(--destructive);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -77,6 +88,83 @@
   --font-mono: var(--font-geist-mono);
 }
 
+@keyframes sf-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes sf-stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@layer utilities {
+  .sf-enter {
+    animation: sf-fade-up 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .sf-stage-in {
+    animation: sf-stage-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .sf-delay-1 {
+    animation-delay: 50ms;
+  }
+
+  .sf-delay-2 {
+    animation-delay: 100ms;
+  }
+
+  .sf-delay-3 {
+    animation-delay: 150ms;
+  }
+
+  .sf-delay-4 {
+    animation-delay: 200ms;
+  }
+
+  .sf-delay-5 {
+    animation-delay: 250ms;
+  }
+
+  .sf-ambient-canvas {
+    background-color: var(--background);
+    background-image:
+      radial-gradient(ellipse 80% 420px at 50% -120px, var(--glow), transparent 72%),
+      radial-gradient(ellipse 46% 300px at 92% 6%, var(--glow), transparent 70%);
+  }
+
+  .sf-card-surface {
+    box-shadow:
+      0 1px 2px rgba(7, 29, 22, 0.04),
+      0 6px 18px -8px rgba(7, 29, 22, 0.06);
+  }
+
+  .dark .sf-card-surface {
+    box-shadow:
+      inset 0 1px 0 rgba(214, 247, 232, 0.06),
+      0 10px 28px -14px rgba(0, 0, 0, 0.65);
+  }
+
+  .sf-auth-grid {
+    background-image:
+      radial-gradient(rgba(214, 247, 232, 0.14) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+}
+
 @layer base {
   * {
     border-color: var(--border);
@@ -86,9 +174,20 @@
     color: var(--foreground);
     font-family: var(--font-sans), system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
+    transition: background-color 220ms ease, color 220ms ease;
   }
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
