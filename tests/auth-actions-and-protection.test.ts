@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   signIn: vi.fn(),
   signOut: vi.fn(),
   auth: vi.fn(),
+  connection: vi.fn().mockResolvedValue(undefined),
   registerUser: vi.fn(),
   userFindUnique: vi.fn(),
   cookieGet: vi.fn(),
@@ -31,6 +32,11 @@ vi.mock("next/headers", () => ({
     delete: mocks.cookieDelete,
   }),
 }));
+
+vi.mock("next/server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("next/server")>();
+  return { ...actual, connection: mocks.connection };
+});
 
 vi.mock("next/navigation", () => ({
   redirect: mocks.redirect,
@@ -249,11 +255,13 @@ describe("DAL & RedirectIfAuthenticated", () => {
     mocks.auth.mockResolvedValueOnce({ user: { id: "u1" } });
     mocks.userFindUnique.mockResolvedValueOnce({ id: "u1", email: "ada@example.com", name: "Ada", image: null });
     await expect(RedirectIfAuthenticated()).rejects.toThrow("NEXT_REDIRECT:/dashboard");
+    expect(mocks.connection).toHaveBeenCalledTimes(1);
   });
 
   it("allows unauthenticated visitors to view auth pages", async () => {
     mocks.auth.mockResolvedValueOnce(null);
     expect(await RedirectIfAuthenticated()).toBeNull();
+    expect(mocks.connection).toHaveBeenCalledTimes(1);
   });
 });
 

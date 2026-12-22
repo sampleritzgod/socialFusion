@@ -37,7 +37,7 @@ function CreateWorkspaceForm({ onDone }: { onDone: () => void }) {
   }, [state, onDone]);
 
   return (
-    <form ref={formRef} action={action} method="post" className="grid gap-4">
+    <form ref={formRef} action={action} className="grid gap-4">
       {state.message ? <FormAlert>{state.message}</FormAlert> : null}
       <FormField
         name="name"

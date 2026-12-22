@@ -15,7 +15,7 @@ export function RegisterForm() {
   useFocusFirstInvalid(formRef, state);
 
   return (
-    <form ref={formRef} action={action} method="post" aria-labelledby="register-heading" className="grid gap-4">
+    <form ref={formRef} action={action} aria-labelledby="register-heading" className="grid gap-4">
       {state.message ? <FormAlert>{state.message}</FormAlert> : null}
 
       <FormField
