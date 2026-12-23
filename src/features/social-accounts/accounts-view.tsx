@@ -1,0 +1,313 @@
+import { cookies } from "next/headers";
+import { connection } from "next/server";
+import { Building2, CheckCircle2, CircleAlert, Link2, Shield } from "lucide-react";
+import { EmptyState } from "@/components/shared/empty-state";
+import { FormAlert } from "@/components/shared/form-alert";
+import { PageHeader } from "@/components/shared/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  isFacebookIntegrationConfigured,
+  isInstagramIntegrationConfigured,
+} from "@/config/env";
+import { getOrgContext } from "@/lib/dal";
+import { getDb } from "@/lib/db";
+import { can } from "@/lib/permissions";
+import type { DiscoveredFacebookPage } from "@/services/integrations/facebook-oauth";
+import {
+  FB_SELECT_COOKIE,
+  readPendingOAuthSelection,
+} from "@/services/integrations/oauth-state";
+import {
+  countConnectedSocialAccounts,
+  listConnectedSocialAccounts,
+} from "@/services/social-accounts/social-account-service";
+import { AccountCard, type SocialAccountCardData } from "./account-card";
+import { FacebookPageSelectorDialog } from "./facebook-page-selector-dialog";
+import { PlatformIcon } from "./platform-icon";
+
+const ERROR_MESSAGES: Record<string, string> = {
+  no_workspace: "Create or select a workspace before connecting a social account.",
+  forbidden: "Only workspace Owners and Admins can connect or manage social accounts.",
+  facebook_not_configured:
+    "Facebook Page OAuth is not configured on this server. Set META_APP_ID, META_APP_SECRET, META_FACEBOOK_REDIRECT_URI, and TOKEN_ENCRYPTION_KEY.",
+  instagram_not_configured:
+    "Instagram OAuth is not configured on this server. Set META_INSTAGRAM_APP_ID, META_INSTAGRAM_APP_SECRET, META_INSTAGRAM_REDIRECT_URI, and TOKEN_ENCRYPTION_KEY.",
+  oauth_denied: "Authorization was cancelled or denied at the provider.",
+  invalid_state: "OAuth state validation failed. Please start the connection again.",
+  expired_state: "The authorization session expired or was already used. Please try again.",
+  no_facebook_pages:
+    "No manageable Facebook Pages were returned. Make sure your Facebook account manages at least one Page and grant page list access.",
+  facebook_exchange_failed:
+    "We couldn't complete Facebook Page authentication with Meta. Verify app credentials, redirect URI, and app roles.",
+  instagram_exchange_failed:
+    "We couldn't complete Instagram authentication with Meta. Verify app credentials, redirect URI, and Instagram Professional account access.",
+  instagram_personal_unsupported:
+    "Personal Instagram accounts are not supported. Convert your account to a Business or Creator account and try again.",
+  duplicate_account: "That social account is already connected to this workspace.",
+};
+
+const SUCCESS_MESSAGES: Record<string, string> = {
+  facebook: "Facebook Page verified with Meta Graph API and connected to this workspace.",
+  instagram: "Instagram Professional account verified with Meta and connected to this workspace.",
+};
+
+function formatShortDate(date: Date | null): string | null {
+  if (!date) return null;
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date);
+}
+
+type PendingFacebookPayload = {
+  scopes: string[];
+  intent: "connect" | "reconnect";
+  pages: DiscoveredFacebookPage[];
+};
+
+/** Reads the authenticated session and workspace-scoped verified accounts; render inside <Suspense>. */
+export async function AccountsView({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string; connected?: string; fb_select?: string }>;
+}) {
+  await connection();
+  const [{ active, user }, params] = await Promise.all([getOrgContext(), searchParams]);
+
+  if (!active) {
+    return (
+      <>
+        <PageHeader
+          title="Social Accounts"
+          description="Connect real Facebook Pages and Instagram Professional accounts to your workspace."
+        />
+        <EmptyState
+          icon={Building2}
+          title="No active workspace"
+          description="Create or select a workspace from the sidebar menu to connect social accounts."
+        />
+      </>
+    );
+  }
+
+  const db = getDb();
+  const ctx = {
+    userId: user.id,
+    organizationId: active.organization.id,
+    role: active.role,
+  };
+
+  const facebookConfigured = isFacebookIntegrationConfigured();
+  const instagramConfigured = isInstagramIntegrationConfigured();
+  const canManage = can(active.role, "account:manage");
+
+  const [accounts, counts] = await Promise.all([
+    listConnectedSocialAccounts(db, ctx),
+    countConnectedSocialAccounts(db, ctx),
+  ]);
+
+  let pendingPages: { pageId: string; name: string; username: string | null; category: string | null }[] | null =
+    null;
+  if (canManage && params.fb_select === "1") {
+    const selectionToken = (await cookies()).get(FB_SELECT_COOKIE)?.value;
+    const pending = await readPendingOAuthSelection<PendingFacebookPayload>(db, {
+      selectionToken,
+      provider: "FACEBOOK",
+      userId: user.id,
+      organizationId: active.organization.id,
+      aad: `${active.organization.id}:${user.id}:fb_select`,
+    });
+    if (pending?.data?.pages?.length) {
+      // Strip access tokens before passing page list to Client Component.
+      pendingPages = pending.data.pages.map((p) => ({
+        pageId: p.pageId,
+        name: p.name,
+        username: p.username,
+        category: p.category,
+      }));
+    }
+  }
+
+  const errorMessage =
+    typeof params.error === "string"
+      ? ERROR_MESSAGES[params.error] ?? "Social account connection failed. Please try again."
+      : null;
+  const successMessage =
+    typeof params.connected === "string" ? SUCCESS_MESSAGES[params.connected] ?? null : null;
+
+  const cards: SocialAccountCardData[] = accounts.map((account) => ({
+    id: account.id,
+    platform: account.platform,
+    platformAccountId: account.platformAccountId,
+    displayName: account.displayName,
+    handle: account.handle,
+    accountType: account.accountType,
+    status: account.status,
+    scopes: account.scopes,
+    lastVerifiedAtLabel: formatShortDate(account.lastVerifiedAt),
+    tokenExpiresAtLabel: formatShortDate(account.tokenExpiresAt),
+    lastError: account.lastError,
+    addedByLabel: account.connectedBy?.name ?? account.connectedBy?.email ?? "Workspace member",
+  }));
+
+  const anyMissingConfig = !facebookConfigured || !instagramConfigured;
+
+  return (
+    <>
+      {pendingPages ? <FacebookPageSelectorDialog pages={pendingPages} /> : null}
+
+      <div className="sf-enter">
+        <PageHeader
+          title="Social Accounts"
+          description="Connect verified Facebook Pages and Instagram Professional accounts to your active workspace."
+          actions={
+            canManage ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {facebookConfigured ? (
+                  <Button asChild>
+                    <a href="/api/integrations/facebook/start">
+                      <PlatformIcon platform="FACEBOOK" className="size-4" />
+                      Connect Facebook Page
+                    </a>
+                  </Button>
+                ) : (
+                  <Button
+                    disabled
+                    title="Configure META_APP_ID, META_APP_SECRET, META_FACEBOOK_REDIRECT_URI, and TOKEN_ENCRYPTION_KEY on the server."
+                  >
+                    <PlatformIcon platform="FACEBOOK" className="size-4" />
+                    Connect Facebook Page
+                  </Button>
+                )}
+
+                {instagramConfigured ? (
+                  <Button asChild variant="outline">
+                    <a href="/api/integrations/instagram/start">
+                      <PlatformIcon platform="INSTAGRAM" className="size-4" />
+                      Connect Instagram
+                    </a>
+                  </Button>
+                ) : (
+                  <Button
+                    variant="outline"
+                    disabled
+                    title="Configure META_INSTAGRAM_APP_ID, META_INSTAGRAM_APP_SECRET, META_INSTAGRAM_REDIRECT_URI, and TOKEN_ENCRYPTION_KEY on the server."
+                  >
+                    <PlatformIcon platform="INSTAGRAM" className="size-4" />
+                    Connect Instagram
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <Badge variant="muted" className="gap-1.5 py-1 text-xs capitalize">
+                <Shield className="size-3.5" aria-hidden />
+                Read-only ({active.role.toLowerCase()})
+              </Badge>
+            )
+          }
+        />
+      </div>
+
+      {errorMessage ? (
+        <div className="sf-enter sf-delay-1 mb-5">
+          <FormAlert>{errorMessage}</FormAlert>
+        </div>
+      ) : null}
+
+      {successMessage ? (
+        <div
+          role="status"
+          className="sf-enter sf-delay-1 mb-5 flex items-start gap-2.5 rounded-xl border border-success/25 bg-success/10 px-4 py-3 text-sm text-success"
+        >
+          <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <p>{successMessage}</p>
+        </div>
+      ) : null}
+
+      {anyMissingConfig ? (
+        <div className="sf-enter sf-delay-1 sf-card-surface mb-6 flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-warning/25 bg-warning/[0.08] px-4 py-3.5">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5 text-[13px] leading-relaxed text-foreground">
+            <CircleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+            <div className="space-y-0.5">
+              <p className="font-semibold">Meta OAuth configuration required</p>
+              <p className="text-xs text-muted-foreground">
+                Real OAuth credentials must be configured server-side in <code className="font-mono">.env</code>{" "}
+                before connecting live accounts.
+                {!facebookConfigured ? " Facebook Page OAuth missing." : ""}
+                {!instagramConfigured ? " Instagram Business Login missing." : ""}
+                {" "}Meta App Review is required for users outside approved app roles.
+              </p>
+            </div>
+          </div>
+          <Badge variant="warning" className="shrink-0">
+            Setup needed
+          </Badge>
+        </div>
+      ) : null}
+
+      {/* Verified live account counts */}
+      <section aria-label="Account summary" className="sf-enter sf-delay-2 mb-6 grid gap-4 sm:grid-cols-3">
+        <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
+          <p className="text-xs font-medium text-muted-foreground">Connected accounts</p>
+          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
+            {counts.connected}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">Verified via official Meta API</p>
+        </div>
+
+        <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
+          <p className="text-xs font-medium text-muted-foreground">Needs reconnection</p>
+          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
+            {counts.reauthRequired}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">Expired or revoked OAuth tokens</p>
+        </div>
+
+        <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
+          <p className="text-xs font-medium text-muted-foreground">Disconnected</p>
+          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
+            {counts.disconnected}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">Credentials cleared, history preserved</p>
+        </div>
+      </section>
+
+      {cards.length === 0 ? (
+        <div className="sf-enter sf-delay-3">
+          <EmptyState
+            icon={Link2}
+            title="No connected social accounts"
+            description={
+              canManage
+                ? "Connect a verified Facebook Page or Instagram Professional account (Business or Creator) to prepare this workspace."
+                : "No live social accounts have been connected yet. Ask a workspace Owner or Admin to connect one."
+            }
+          />
+        </div>
+      ) : (
+        <section
+          aria-label="Connected social accounts"
+          className="sf-enter sf-delay-3 grid gap-4 md:grid-cols-2 xl:grid-cols-3"
+        >
+          {cards.map((account) => (
+            <AccountCard
+              key={account.id}
+              account={account}
+              canManage={canManage}
+              providerConfigured={
+                account.platform === "FACEBOOK"
+                  ? facebookConfigured
+                  : account.platform === "INSTAGRAM"
+                    ? instagramConfigured
+                    : false
+              }
+            />
+          ))}
+        </section>
+      )}
+    </>
+  );
+}

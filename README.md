@@ -2,13 +2,35 @@
 
 A multi-tenant SaaS workspace for planning, reviewing, scheduling, and tracking social media content across YouTube, Instagram, Facebook Pages, LinkedIn, and X from one place.
 
-> **Status: Phase 1b — Authentication, Workspaces & Multi-Tenant Baseline (Steps 1–3 / Stages A–B merged and verified on `main` as of 21 Dec 2026).** Local PostgreSQL, Prisma 7 configuration, both committed migrations, registration, login, logout (HTTP and unit verification), protected routes, workspace creation/switching, the four-role permission matrix, centralized tenant-isolation helpers, and hostile-ID cross-tenant PostgreSQL integration tests are merged and verified on `main`. There is **no** social OAuth, post composer, approval workflow, scheduling worker, `DemoAdapter` execution, or analytics yet. Nothing in the UI pretends otherwise.
+> **Status: Real Google Auth & Official Meta OAuth Integrations (`feat/real-google-auth-meta-integrations`).** SocialFusion supports email/password and Google OAuth application login (Auth.js v5 JWT, persistent DB `User.id`, no unsafe auto-linking, explicit authenticated Google linking), multi-tenant workspaces with 4-role RBAC, Midnight Emerald light/dark UI, and official OAuth connection flows for **Facebook Pages** and **Instagram Professional accounts (Business & Creator)** with AES-256-GCM encrypted token storage. Demo social account creation has been removed (any historical DB rows are preserved and excluded from live connected views). Live OAuth verification awaits external Google Cloud and Meta Developer App credentials and Meta App Review for non-role users.
 
 ## Principles
-- Official platform APIs only; no scraping or restriction bypassing.
-- Anything without real API access runs in an explicitly labelled **Demo Mode**. A simulated result must always display **“Demo — not published”** (`PostTargetStatus.DEMO_PUBLISHED` ≠ `PUBLISHED`) and never store a fake external post ID or URL.
-- OAuth secrets and tokens stay server-side; encrypted token columns are reserved for future live OAuth (not wired yet).
-- Every organization-owned record carries `organizationId`.
+- Official platform APIs only; no scraping, fake connections, or restriction bypassing.
+- Separate Auth.js application login from workspace social account integrations.
+- OAuth access tokens are encrypted server-side with AES-256-GCM (`TOKEN_ENCRYPTION_KEY`) and never exposed to clients or logs.
+- Every organization-owned record carries `organizationId` and is verified server-side.
+
+## External OAuth Setup (Required for Real Connections)
+1. **Google Cloud OAuth (Application Sign-In):**
+   - Create an OAuth 2.0 Web Client in Google Cloud Console.
+   - Authorized redirect URI (dev): `http://localhost:3000/api/auth/callback/google`
+   - Authorized redirect URI (prod): `https://<your-domain>/api/auth/callback/google`
+   - Set `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET` in `.env`.
+2. **Meta Developer App — Facebook Pages (Facebook Login product):**
+   - Add the **Facebook Login** product to your Meta App.
+   - Register redirect URI: `http://localhost:3000/api/integrations/facebook/callback` (HTTPS in production).
+   - Minimum scopes requested: `pages_show_list`, `pages_read_engagement` (no publishing scopes yet).
+   - Set `META_APP_ID`, `META_APP_SECRET`, `META_GRAPH_API_VERSION="v25.0"`, and `META_FACEBOOK_REDIRECT_URI` in `.env`.
+3. **Meta Developer App — Instagram API with Instagram Login:**
+   - Open **Instagram > API setup with Instagram login** in Meta App Dashboard (this provides distinct Instagram credentials).
+   - Register redirect URI: `http://localhost:3000/api/integrations/instagram/callback` (HTTPS in production).
+   - Minimum scope requested: `instagram_business_basic` (Business and Creator accounts only; personal accounts rejected).
+   - Set `META_INSTAGRAM_APP_ID`, `META_INSTAGRAM_APP_SECRET`, and `META_INSTAGRAM_REDIRECT_URI` in `.env`.
+4. **AES-256-GCM Token Encryption Key:**
+   - Generate with `openssl rand -base64 32` and set `TOKEN_ENCRYPTION_KEY` in `.env` (must decode to 32 bytes).
+5. **Development Roles & Meta App Review:**
+   - While the Meta app is in Development Mode, only users assigned a role on the app (Admin/Developer/Tester) can connect Pages or Instagram accounts.
+   - Production access for external users requires Meta App Review approval for `pages_show_list`, `pages_read_engagement`, and `instagram_business_basic`.
 
 ## Tech Stack
 - **Framework:** Next.js 16.4.6 (App Router, Cache Components, Partial Prefetching), React 19.3.0, TypeScript (strict)
@@ -64,24 +86,25 @@ npx prisma migrate status         # confirms "Database schema is up to date!"
 
 ### Implemented & Verified
 - **Foundation & PostgreSQL (Step 1):** Docker Compose PostgreSQL 16, Prisma 7 config, `npm run db:generate`, both committed migrations (`20261207000000_init`, `20261221000000_enforce_media_post_same_org`) applied and verified (11 tables incl. `_prisma_migrations`, 8 enums, 32 indexes incl. `Media_organizationId_id_key`, 19 foreign keys, and `enforce_media_post_same_org_trigger` on `_MediaToPost`), Prisma Studio connectivity.
-- **Authentication & Sessions (Step 2):** Registration UI (`/register`) and login UI (`/login`) with Zod validation (password 10–128 chars), `bcryptjs` cost-12 hashing, atomic user + first `Organization` + `OWNER` membership creation, duplicate-email rejection, Auth.js v5 Credentials + JWT sessions (7-day `maxAge`, `HttpOnly`, `SameSite=Lax`), generic `"Invalid email or password."` error, logout HTTP/unit verification (clears session cookie and `sf_active_org`), `src/proxy.ts` optimistic cookie check + `no-store` cache headers, DAL DB revalidation for deleted users, authenticated redirect away from `/login` and `/register`.
-- **Multi-Tenant Security, Workspaces & RBAC (Step 3 / Stage B merged on `main`):** Centralized `src/lib/tenant.ts` (`TenantContext`, `TenantNotFoundError`/`TenantForbiddenError`, `parseOrgPreferenceCookie`, `scopeByOrg`/`scopeRecordByOrg`, `assertOrgMember`, `assertOrgSocialAccounts`, `assertOrgMedia`), hardened `src/lib/dal.ts` (`requireTenantContext`, `requireOrganizationAccess`, typed `TenantForbiddenError`), Zod `switchWorkspaceSchema`, `WorkspaceSwitcher` Radix dropdown fix, DB-level `_MediaToPost` same-organization trigger, and 4-role RBAC matrix (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`; `Approver` is the `post:approve` capability on `OWNER`/`ADMIN`).
-- **Automated checks verified on `main`:** `npm test` (**9 files, 76 tests** — 61 unit + 15 real PostgreSQL integration tests on `socialfusion_test`: 4 auth + 11 hostile-ID cross-tenant), `npm run lint`, `npm run typecheck`, `npm run build`.
+- **Authentication & Sessions (Step 2):** Registration UI (`/register`) and login UI (`/login`) with Zod validation (password 10–128 chars), `bcryptjs` cost-12 hashing, atomic user + first `Organization` + `OWNER` membership creation, duplicate-email rejection, Auth.js v5 Credentials + JWT sessions (7-day `maxAge`, `HttpOnly`, `SameSite=Lax`), generic `"Invalid email or password."` error, logout (clears session cookie and `sf_active_org`), `src/proxy.ts` optimistic cookie check + `no-store` cache headers on `/dashboard` and `/accounts`, DAL DB revalidation for deleted users, authenticated redirect away from `/login` and `/register`.
+- **Multi-Tenant Security, Workspaces & RBAC (Step 3 / Stage B):** Centralized `src/lib/tenant.ts`, hardened `src/lib/dal.ts`, Zod `switchWorkspaceSchema`, `WorkspaceSwitcher`, DB-level `_MediaToPost` same-organization trigger, and 4-role RBAC matrix (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`; `Approver` is the `post:approve` capability on `OWNER`/`ADMIN`).
+- **Real Google OAuth & Official Meta Integrations (`feat/real-google-auth-meta-integrations`):** Auth.js v5 Google provider (`AuthAccount`, persistent DB `User.id`, no automatic email-based linking, explicit authenticated linking via HMAC-signed cookie inside `Account security`), official Meta Facebook Page OAuth (`pages_show_list`, `pages_read_engagement`, PKCE S256, encrypted pending Page selection, Graph API verification), official Instagram API with Instagram Login (`instagram_business_basic`, Business/Creator enforcement, 60-day token exchange & refresh), AES-256-GCM encryption (`TOKEN_ENCRYPTION_KEY`), `OAuthState` single-use CSRF/replay protection, and safe credential-clearing disconnect. Demo account creation UI/actions removed; historical DB `DEMO` rows remain untouched and excluded from `LIVE` views/counts.
+- **Automated checks verified:** `npm test` (**14 files, 99 tests** — unit + real PostgreSQL integration tests on `socialfusion_test`), `npm run lint`, `npm run typecheck`, `npm run build`.
 
-### Known Limitations & Pending Manual Verification on `main`
-- Manual browser click-through of registration, `WorkspaceSwitcher`, the logout dropdown (`UserMenu`), and browser Back-button behavior is still pending (`NOT VERIFIED` interactively).
+### Known Limitations & External Blockers
+- Live end-to-end Google and Meta OAuth redirects require user-supplied credentials (`AUTH_GOOGLE_*`, `META_APP_*`, `META_INSTAGRAM_APP_*`, `TOKEN_ENCRYPTION_KEY`) in `.env` and HTTPS callback URLs in production.
+- Meta App Review is required before non-role users can authorize `pages_show_list`, `pages_read_engagement`, or `instagram_business_basic`.
+- Publishing scopes, post composer, media uploads, approval workflow, scheduling, calendar, and analytics sync are **not implemented yet**.
 - Live HTTPS `Secure` / `__Secure-` cookie behavior has not been tested live (local verification ran over HTTP).
-- Authentication rate limiting / brute-force protection is not implemented.
-- Email verification and password recovery are not implemented.
+- Authentication rate limiting, email verification, and password recovery are not implemented.
 
 ### Planned Semester MVP (Not Yet Implemented)
-1. Demo social account connections (clearly labelled Demo Mode)
-2. Post composer with multi-target overrides & media references
-3. Per-platform content validation
-4. Approval workflow (submit, approve/reject with comment, reset on material edit)
-5. Scheduling (UTC instant + IANA timezone, reschedule/cancel)
-6. `DemoAdapter` execution (`DEMO_PUBLISHED`, **“Demo — not published”**, idempotency, retry rules, attempt history)
-7. Calendar & status dashboard backed by persisted workflow counts
+1. Post composer with multi-target overrides & media references
+2. Per-platform content validation
+3. Approval workflow (submit, approve/reject with comment, reset on material edit)
+4. Scheduling (UTC instant + IANA timezone, reschedule/cancel)
+5. `DemoAdapter` execution (`DEMO_PUBLISHED`, **“Demo — not published”**, idempotency, retry rules, attempt history)
+6. Calendar & full status dashboard backed by persisted workflow counts
 
 ### Deferred / Out of Semester MVP
 Billing and subscriptions, unified inbox/DMs, social listening, AI caption generation, mobile apps, white-labeling, advanced social analytics, multiple live platform integrations (at most one conditional live integration after proof of access), advanced invitations & enterprise administration, email notifications, email verification/password recovery, Google sign-in.

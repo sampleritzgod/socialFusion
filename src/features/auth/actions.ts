@@ -1,11 +1,14 @@
 "use server";
 
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { z } from "zod";
 import { AuthError } from "next-auth";
 import { signIn, signOut } from "@/auth";
-import { ACTIVE_ORG_COOKIE } from "@/lib/dal";
+import { isGoogleAuthConfigured } from "@/config/env";
+import { ACTIVE_ORG_COOKIE, requireUser } from "@/lib/dal";
 import { loginSchema, registerSchema } from "@/schemas/auth";
+import { createGoogleLinkToken, GOOGLE_LINK_COOKIE } from "@/services/auth/google-account";
 import { EmailTakenError, registerUser } from "@/services/auth/register";
 import type { FormState } from "@/types/form";
 
@@ -76,7 +79,51 @@ export async function registerAction(_prev: FormState, formData: FormData): Prom
   return { ok: true };
 }
 
+export async function googleSignInAction() {
+  if (!isGoogleAuthConfigured()) {
+    redirect("/login?error=GoogleNotConfigured");
+  }
+  try {
+    await signIn("google", { redirectTo: "/dashboard" });
+  } catch (err) {
+    if (err instanceof AuthError) {
+      redirect("/login?error=OAuthCallbackError");
+    }
+    throw err;
+  }
+}
+
+/**
+ * Initiates an explicit, authenticated Google account-linking flow for an existing
+ * email/password user. Sets a 5-minute HMAC-signed HttpOnly cookie bound to the
+ * verified session User ID so the Auth.js callback never auto-links unauthenticated users.
+ */
+export async function startGoogleLinkAction() {
+  const user = await requireUser();
+  if (!isGoogleAuthConfigured()) {
+    redirect("/dashboard?error=GoogleNotConfigured");
+  }
+  const linkToken = createGoogleLinkToken(user.id);
+  (await cookies()).set(GOOGLE_LINK_COOKIE, linkToken, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 60 * 5,
+  });
+  try {
+    await signIn("google", { redirectTo: "/dashboard?linked=google" });
+  } catch (err) {
+    if (err instanceof AuthError) {
+      redirect("/dashboard?error=OAuthCallbackError");
+    }
+    throw err;
+  }
+}
+
 export async function logoutAction() {
-  (await cookies()).delete(ACTIVE_ORG_COOKIE);
+  const cookieStore = await cookies();
+  cookieStore.delete(ACTIVE_ORG_COOKIE);
+  cookieStore.delete(GOOGLE_LINK_COOKIE);
   await signOut({ redirectTo: "/login" });
 }

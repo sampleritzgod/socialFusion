@@ -59,9 +59,11 @@ function CreateWorkspaceForm({ onDone }: { onDone: () => void }) {
 export function WorkspaceSwitcher({
   workspaces,
   activeId,
+  variant = "topbar",
 }: {
   workspaces: WorkspaceOption[];
   activeId: string | null;
+  variant?: "topbar" | "sidebar";
 }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [switching, startSwitchTransition] = useTransition();
@@ -79,31 +81,75 @@ export function WorkspaceSwitcher({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm" className="max-w-56 justify-start">
-            <Building2 aria-hidden />
-            <span className="truncate">{active?.name ?? "No workspace"}</span>
-            <ChevronsUpDown className="ml-auto opacity-60" aria-hidden />
-          </Button>
+          {variant === "sidebar" ? (
+            <Button
+              variant="outline"
+              className="h-12 w-full justify-start gap-2.5 rounded-xl border-border bg-secondary/45 px-2.5 text-left shadow-none hover:bg-secondary/80 hover:text-foreground"
+            >
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent text-xs font-semibold text-accent-foreground ring-1 ring-inset ring-primary/15 dark:text-[#5EBE97] dark:ring-[#5EBE97]/25">
+                {active ? active.name.slice(0, 1).toUpperCase() : <Building2 className="size-3.5" aria-hidden />}
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col leading-tight">
+                <span className="truncate text-[13px] font-semibold text-foreground">
+                  {active?.name ?? "No workspace"}
+                </span>
+                <span className="truncate text-[11px] font-normal text-muted-foreground capitalize">
+                  {active ? `${active.role.toLowerCase()} · Switch workspace` : "Create workspace"}
+                </span>
+              </span>
+              <ChevronsUpDown className="ml-auto size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 max-w-[200px] justify-start gap-2 rounded-[10px] border-border bg-card px-2.5 shadow-[0_1px_2px_rgba(20,45,46,0.03)] hover:bg-secondary/70 hover:text-foreground sm:max-w-[260px]"
+            >
+              <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-accent text-[11px] font-semibold text-primary">
+                {active ? active.name.slice(0, 1).toUpperCase() : <Building2 className="size-3.5" aria-hidden />}
+              </span>
+              <span className="truncate text-[13px] font-medium text-foreground">
+                {active?.name ?? "No workspace"}
+              </span>
+              {active ? (
+                <span className="hidden rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground capitalize sm:inline">
+                  {active.role.toLowerCase()}
+                </span>
+              ) : null}
+              <ChevronsUpDown className="ml-auto size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            </Button>
+          )}
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-64">
-          <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
+        <DropdownMenuContent
+          align="start"
+          className={variant === "sidebar" ? "w-[236px] rounded-xl p-1.5" : "w-64 rounded-xl p-1.5"}
+        >
+          <DropdownMenuLabel className="text-[11px] font-semibold tracking-wider uppercase">
+            Workspaces
+          </DropdownMenuLabel>
           {workspaces.map((w) => (
             <DropdownMenuItem
               key={w.id}
               disabled={switching}
+              className="gap-2.5 rounded-lg py-2"
               onSelect={(e) => {
                 e.preventDefault();
                 handleSwitch(w.id);
               }}
             >
-              <span className="flex-1 truncate text-left">{w.name}</span>
-              <span className="text-xs text-muted-foreground capitalize">{w.role.toLowerCase()}</span>
-              {w.id === activeId ? <Check className="size-4" aria-label="Current workspace" /> : null}
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-accent text-[11px] font-semibold text-primary">
+                {w.name.slice(0, 1).toUpperCase()}
+              </span>
+              <span className="flex-1 truncate text-left font-medium">{w.name}</span>
+              <span className="text-[11px] text-muted-foreground capitalize">{w.role.toLowerCase()}</span>
+              {w.id === activeId ? (
+                <Check className="size-4 shrink-0 text-primary" aria-label="Current workspace" />
+              ) : null}
             </DropdownMenuItem>
           ))}
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => setCreateOpen(true)}>
-            <Plus className="size-4" aria-hidden />
+          <DropdownMenuItem className="gap-2.5 rounded-lg py-2 font-medium" onSelect={() => setCreateOpen(true)}>
+            <Plus className="size-4 text-muted-foreground" aria-hidden />
             Create workspace
           </DropdownMenuItem>
         </DropdownMenuContent>

@@ -11,6 +11,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Logo } from "./logo";
+import { SidebarFoundationFooter } from "./sidebar";
 import { SidebarNav } from "./sidebar-nav";
 
 export function MobileNav() {
@@ -23,13 +24,14 @@ export function MobileNav() {
           <Menu />
         </Button>
       </DialogTrigger>
-      <DialogContent side="left" className="gap-0 p-0">
+      <DialogContent side="left" className="gap-0 bg-sidebar p-0">
         <DialogTitle className="sr-only">Navigation</DialogTitle>
         <DialogDescription className="sr-only">Primary application navigation</DialogDescription>
-        <div className="flex h-14 items-center border-b px-5">
+        <div className="flex h-16 shrink-0 items-center border-b border-border px-5">
           <Logo />
         </div>
         <SidebarNav onNavigate={() => setOpen(false)} />
+        <SidebarFoundationFooter />
       </DialogContent>
     </Dialog>
   );

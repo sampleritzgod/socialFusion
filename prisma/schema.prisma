@@ -90,11 +90,50 @@ model User {
   updatedAt     DateTime  @updatedAt
 
   memberships        OrganizationMember[]
+  authAccounts       AuthAccount[]
+  oauthStates        OAuthState[]
   createdPosts       Post[]               @relation("PostAuthor")
   uploadedMedia      Media[]
   approvalsRequested Approval[]           @relation("ApprovalRequester")
   approvalsReviewed  Approval[]           @relation("ApprovalReviewer")
   connectedAccounts  SocialAccount[]
+}
+
+model AuthAccount {
+  id                String   @id @default(cuid())
+  userId            String
+  provider          String
+  providerAccountId String
+  email             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@unique([userId, provider])
+  @@index([userId])
+}
+
+model OAuthState {
+  id                String    @id @default(cuid())
+  stateHash         String    @unique
+  provider          Platform
+  organizationId    String
+  userId            String
+  intent            String    @default("connect")
+  codeVerifier      String?
+  returnTo          String    @default("/accounts")
+  pendingPayloadEnc String?
+  expiresAt         DateTime
+  consumedAt        DateTime?
+  createdAt         DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId])
+  @@index([expiresAt])
 }
 
 model Organization {
@@ -105,6 +144,7 @@ model Organization {
   updatedAt DateTime @updatedAt
 
   members         OrganizationMember[]
+  oauthStates     OAuthState[]
   socialAccounts  SocialAccount[]
   posts           Post[]
   postTargets     PostTarget[]
@@ -140,17 +180,18 @@ model SocialAccount {
   handle         String?
   displayName    String
   avatarUrl      String?
+  accountType    String?
   status         SocialAccountStatus @default(ACTIVE)
   scopes         String[]
   connectedById  String?
 
-  // OAuth credentials. These columns store ENCRYPTED payloads only (to be
-  // implemented before real OAuth). They are never selected by default
-  // helpers and must never be serialised to clients. DEMO accounts: null.
+  // OAuth credentials. These columns store ENCRYPTED payloads only (AES-256-GCM).
+  // They are never selected by default helpers and must never be serialised to clients.
   accessTokenEnc   String?
   refreshTokenEnc  String?
   tokenExpiresAt   DateTime?
   encryptionKeyVersion Int?
+  lastVerifiedAt   DateTime?
 
   lastError String?
   createdAt DateTime @default(now())
