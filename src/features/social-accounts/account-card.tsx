@@ -1,7 +1,8 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { RefreshCw, ShieldAlert, Unplug } from "lucide-react";
+import { ArrowLeftRight, CheckCircle2, RefreshCw, ShieldAlert, Unplug } from "lucide-react";
 import { FormAlert } from "@/components/shared/form-alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,6 +31,7 @@ export type SocialAccountCardData = {
   platformAccountId: string;
   displayName: string;
   handle: string | null;
+  avatarUrl: string | null;
   accountType: string | null;
   status: "ACTIVE" | "REAUTH_REQUIRED" | "REVOKED" | "DISABLED";
   scopes: string[];
@@ -58,8 +60,11 @@ export function AccountCard({
   canManage: boolean;
   providerConfigured: boolean;
 }) {
+  const router = useRouter();
   const [disconnectOpen, setDisconnectOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const [pending, startTransition] = useTransition();
 
   const meta = PLATFORM_META[account.platform];
@@ -76,11 +81,15 @@ export function AccountCard({
 
   function handleVerify() {
     setActionError(null);
+    setActionNotice(null);
     const fd = new FormData();
     fd.set("accountId", account.id);
     startTransition(async () => {
       const res = await verifySocialAccountAction(fd);
-      if (!res.ok && res.message) {
+      if (res.ok) {
+        setActionNotice("Verified with Meta just now.");
+        router.refresh();
+      } else if (res.message) {
         setActionError(res.message);
       }
     });
@@ -88,12 +97,14 @@ export function AccountCard({
 
   function handleDisconnect() {
     setActionError(null);
+    setActionNotice(null);
     const fd = new FormData();
     fd.set("accountId", account.id);
     startTransition(async () => {
       const res = await disconnectSocialAccountAction(fd);
       if (res.ok) {
         setDisconnectOpen(false);
+        router.refresh();
       } else if (res.message) {
         setActionError(res.message);
       }
@@ -110,9 +121,25 @@ export function AccountCard({
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground ring-1 ring-inset ring-primary/15 dark:text-[#5EBE97] dark:ring-[#5EBE97]/25">
-              <PlatformIcon platform={account.platform} className="size-5" />
-            </span>
+            {account.avatarUrl && !avatarFailed ? (
+              <span className="relative size-10 shrink-0">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={account.avatarUrl}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarFailed(true)}
+                  className="size-10 rounded-xl object-cover ring-1 ring-border"
+                />
+                <span className="absolute -right-1 -bottom-1 flex size-4.5 items-center justify-center rounded-full border border-card bg-accent text-accent-foreground dark:text-[#5EBE97]">
+                  <PlatformIcon platform={account.platform} className="size-2.5" />
+                </span>
+              </span>
+            ) : (
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground ring-1 ring-inset ring-primary/15 dark:text-[#5EBE97] dark:ring-[#5EBE97]/25">
+                <PlatformIcon platform={account.platform} className="size-5" />
+              </span>
+            )}
             <div className="min-w-0">
               <h3 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-foreground">
                 {account.displayName}
@@ -173,6 +200,13 @@ export function AccountCard({
           </div>
         </dl>
 
+        {actionNotice ? (
+          <p role="status" className="flex items-center gap-1.5 text-xs text-success">
+            <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
+            {actionNotice}
+          </p>
+        ) : null}
+
         {actionError && !disconnectOpen ? (
           <p role="alert" className="text-xs text-destructive">
             {actionError}
@@ -191,6 +225,15 @@ export function AccountCard({
               >
                 <RefreshCw className={cn("size-3.5", pending && "animate-spin")} aria-hidden />
                 {pending ? "Verifying…" : "Verify"}
+              </Button>
+            ) : null}
+
+            {isConnected && providerConfigured && reconnectHref ? (
+              <Button asChild variant="secondary" size="sm">
+                <a href={reconnectHref}>
+                  <ArrowLeftRight className="size-3.5" aria-hidden />
+                  {account.platform === "FACEBOOK" ? "Change Page" : "Change account"}
+                </a>
               </Button>
             ) : null}
 

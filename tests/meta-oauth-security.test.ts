@@ -112,6 +112,16 @@ describe("Meta OAuth environment configuration & redirect allowlist", () => {
     expect(fbUrl.pathname).toBe("/v25.0/dialog/oauth");
     expect(fbUrl.searchParams.get("scope")).toBe(FACEBOOK_SCOPES.join(","));
     expect(fbUrl.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(fbUrl.searchParams.get("auth_type")).toBeNull();
+
+    const fbRerequestUrl = new URL(
+      buildFacebookAuthorizeUrl({
+        state: "state-token",
+        codeChallenge: pkce.codeChallenge,
+        rerequest: true,
+      }),
+    );
+    expect(fbRerequestUrl.searchParams.get("auth_type")).toBe("rerequest");
 
     const igUrl = new URL(buildInstagramAuthorizeUrl({ state: "ig-state" }));
     expect(igUrl.origin).toBe("https://www.instagram.com");

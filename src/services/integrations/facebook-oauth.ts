@@ -126,6 +126,7 @@ async function parseMetaJson(res: Response, fallbackMessage: string): Promise<un
 export function buildFacebookAuthorizeUrl(input: {
   state: string;
   codeChallenge: string;
+  rerequest?: boolean;
 }): string {
   const config = getFacebookOAuthConfig();
   const url = new URL(`https://www.facebook.com/${config.graphVersion}/dialog/oauth`);
@@ -136,6 +137,9 @@ export function buildFacebookAuthorizeUrl(input: {
   url.searchParams.set("scope", FACEBOOK_SCOPES.join(","));
   url.searchParams.set("code_challenge", input.codeChallenge);
   url.searchParams.set("code_challenge_method", "S256");
+  if (input.rerequest) {
+    url.searchParams.set("auth_type", "rerequest");
+  }
   return url.toString();
 }
 
