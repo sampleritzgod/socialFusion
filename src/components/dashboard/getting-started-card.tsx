@@ -1,15 +1,19 @@
+import Link from "next/link";
 import { connection } from "next/server";
 import { CheckCircle2, CircleDashed, Clock } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getOrgContext } from "@/lib/dal";
+import { getDb } from "@/lib/db";
 import { cn } from "@/lib/utils";
+import { countActiveSocialAccountsByMode } from "@/services/social-accounts/social-account-service";
 
 type StageItem = {
   title: string;
   description: string;
   status: "done" | "pending" | "planned";
   badgeLabel: string;
+  href?: string;
 };
 
 /** Reads the verified session/workspace context; render inside <Suspense>. */
@@ -19,6 +23,14 @@ export async function GettingStartedCard() {
   const { active } = await getOrgContext();
 
   const hasWorkspace = Boolean(active);
+  const accountCounts = active
+    ? await countActiveSocialAccountsByMode(getDb(), {
+        organizationId: active.organization.id,
+        role: active.role,
+      })
+    : { demo: 0, live: 0, total: 0 };
+
+  const hasDemoAccounts = accountCounts.demo > 0 || accountCounts.live > 0;
   const stages: StageItem[] = [
     {
       title: "Account & session security",
@@ -36,9 +48,12 @@ export async function GettingStartedCard() {
     },
     {
       title: "Connect social accounts",
-      description: "Demo Mode channels for YouTube, Instagram, Facebook, LinkedIn, and X.",
-      status: "planned",
-      badgeLabel: "Planned",
+      description: hasDemoAccounts
+        ? `${accountCounts.demo} simulated Demo Mode account${accountCounts.demo === 1 ? "" : "s"} active (no live OAuth).`
+        : "Add simulated Demo Mode channels — no real OAuth required.",
+      status: hasDemoAccounts ? "done" : "pending",
+      badgeLabel: hasDemoAccounts ? "Demo ready" : "Available",
+      href: "/accounts",
     },
     {
       title: "Compose & approve posts",
@@ -121,14 +136,26 @@ export async function GettingStartedCard() {
 
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <div className="flex items-center justify-between gap-2">
-                    <p
-                      className={cn(
-                        "text-[13px] font-medium leading-snug",
-                        isDone || isPending ? "text-foreground" : "text-foreground/85",
-                      )}
-                    >
-                      {stage.title}
-                    </p>
+                    {stage.href ? (
+                      <Link
+                        href={stage.href}
+                        className={cn(
+                          "text-[13px] font-medium leading-snug hover:text-primary hover:underline dark:hover:text-[#5EBE97]",
+                          isDone || isPending ? "text-foreground" : "text-foreground/85",
+                        )}
+                      >
+                        {stage.title}
+                      </Link>
+                    ) : (
+                      <p
+                        className={cn(
+                          "text-[13px] font-medium leading-snug",
+                          isDone || isPending ? "text-foreground" : "text-foreground/85",
+                        )}
+                      >
+                        {stage.title}
+                      </p>
+                    )}
                     <Badge
                       variant={isDone ? "success" : isPending ? "warning" : "muted"}
                       className="shrink-0 px-1.5 py-0 text-[10px]"

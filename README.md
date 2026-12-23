@@ -2,7 +2,7 @@
 
 A multi-tenant SaaS workspace for planning, reviewing, scheduling, and tracking social media content across YouTube, Instagram, Facebook Pages, LinkedIn, and X from one place.
 
-> **Status: Phase 1b — Authentication, Workspaces & Multi-Tenant Baseline (Steps 1–3 / Stages A–B merged and verified on `main` as of 21 Dec 2026).** Local PostgreSQL, Prisma 7 configuration, both committed migrations, registration, login, logout (HTTP and unit verification), protected routes, workspace creation/switching, the four-role permission matrix, centralized tenant-isolation helpers, and hostile-ID cross-tenant PostgreSQL integration tests are merged and verified on `main`. There is **no** social OAuth, post composer, approval workflow, scheduling worker, `DemoAdapter` execution, or analytics yet. Nothing in the UI pretends otherwise.
+> **Status: Phase 1c — Auth, Multi-Tenant Baseline, Midnight Emerald UI & Stage C Demo Social Accounts (`feat/stage-c-social-accounts`).** Local PostgreSQL, Prisma 7 configuration, both committed migrations, registration, login, logout, protected routes (`/dashboard` and `/accounts`), workspace creation/switching, 4-role RBAC, centralized tenant-isolation helpers, Midnight Emerald light/dark UI, and Stage C **Demo Mode Social Account Management** are implemented and verified. There is **no** real social OAuth, post composer, approval workflow, scheduling worker, `DemoAdapter` execution, or analytics sync yet. Nothing in the UI pretends otherwise.
 
 ## Principles
 - Official platform APIs only; no scraping or restriction bypassing.
@@ -64,24 +64,24 @@ npx prisma migrate status         # confirms "Database schema is up to date!"
 
 ### Implemented & Verified
 - **Foundation & PostgreSQL (Step 1):** Docker Compose PostgreSQL 16, Prisma 7 config, `npm run db:generate`, both committed migrations (`20261207000000_init`, `20261221000000_enforce_media_post_same_org`) applied and verified (11 tables incl. `_prisma_migrations`, 8 enums, 32 indexes incl. `Media_organizationId_id_key`, 19 foreign keys, and `enforce_media_post_same_org_trigger` on `_MediaToPost`), Prisma Studio connectivity.
-- **Authentication & Sessions (Step 2):** Registration UI (`/register`) and login UI (`/login`) with Zod validation (password 10–128 chars), `bcryptjs` cost-12 hashing, atomic user + first `Organization` + `OWNER` membership creation, duplicate-email rejection, Auth.js v5 Credentials + JWT sessions (7-day `maxAge`, `HttpOnly`, `SameSite=Lax`), generic `"Invalid email or password."` error, logout HTTP/unit verification (clears session cookie and `sf_active_org`), `src/proxy.ts` optimistic cookie check + `no-store` cache headers, DAL DB revalidation for deleted users, authenticated redirect away from `/login` and `/register`.
-- **Multi-Tenant Security, Workspaces & RBAC (Step 3 / Stage B merged on `main`):** Centralized `src/lib/tenant.ts` (`TenantContext`, `TenantNotFoundError`/`TenantForbiddenError`, `parseOrgPreferenceCookie`, `scopeByOrg`/`scopeRecordByOrg`, `assertOrgMember`, `assertOrgSocialAccounts`, `assertOrgMedia`), hardened `src/lib/dal.ts` (`requireTenantContext`, `requireOrganizationAccess`, typed `TenantForbiddenError`), Zod `switchWorkspaceSchema`, `WorkspaceSwitcher` Radix dropdown fix, DB-level `_MediaToPost` same-organization trigger, and 4-role RBAC matrix (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`; `Approver` is the `post:approve` capability on `OWNER`/`ADMIN`).
-- **Automated checks verified on `main`:** `npm test` (**9 files, 76 tests** — 61 unit + 15 real PostgreSQL integration tests on `socialfusion_test`: 4 auth + 11 hostile-ID cross-tenant), `npm run lint`, `npm run typecheck`, `npm run build`.
+- **Authentication & Sessions (Step 2):** Registration UI (`/register`) and login UI (`/login`) with Zod validation (password 10–128 chars), `bcryptjs` cost-12 hashing, atomic user + first `Organization` + `OWNER` membership creation, duplicate-email rejection, Auth.js v5 Credentials + JWT sessions (7-day `maxAge`, `HttpOnly`, `SameSite=Lax`), generic `"Invalid email or password."` error, logout (clears session cookie and `sf_active_org`), `src/proxy.ts` optimistic cookie check + `no-store` cache headers on `/dashboard` and `/accounts`, DAL DB revalidation for deleted users, authenticated redirect away from `/login` and `/register`.
+- **Multi-Tenant Security, Workspaces & RBAC (Step 3 / Stage B):** Centralized `src/lib/tenant.ts`, hardened `src/lib/dal.ts`, Zod `switchWorkspaceSchema`, `WorkspaceSwitcher`, DB-level `_MediaToPost` same-organization trigger, and 4-role RBAC matrix (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`; `Approver` is the `post:approve` capability on `OWNER`/`ADMIN`).
+- **Social Account Management & Demo Mode (Stage C):** Workspace-scoped `/accounts` page for creating, listing, editing, deactivating/reactivating, and safely deleting simulated **Demo Mode** accounts (`INSTAGRAM`, `FACEBOOK`, `LINKEDIN`, `YOUTUBE`, `X`). Gated by server-only `DEMO_MODE_ALLOWED` (fail-closed default `"false"`; enabled locally via `.env`). Demo accounts store zero OAuth tokens or external IDs/URLs, clearly display `Demo — simulated` badges, enforce `OWNER`/`ADMIN` mutations (`EDITOR`/`VIEWER` read-only), prevent cross-tenant/IDOR access, and refuse deletion when referenced by `PostTarget` or `AnalyticsSnapshot`. Dashboard `Connected Accounts` card and `Get started` Stage 3 display live tenant-scoped Demo account counts.
+- **Automated checks verified:** `npm test` (**11 files, 93 tests** — 71 unit + 22 real PostgreSQL integration tests on `socialfusion_test`), `npm run lint`, `npm run typecheck`, `npm run build`.
 
-### Known Limitations & Pending Manual Verification on `main`
-- Manual browser click-through of registration, `WorkspaceSwitcher`, the logout dropdown (`UserMenu`), and browser Back-button behavior is still pending (`NOT VERIFIED` interactively).
+### Known Limitations & Pending Checks
+- Real social platform OAuth integrations (Instagram, Facebook, LinkedIn, YouTube, X) and live external publishing are **not implemented**.
 - Live HTTPS `Secure` / `__Secure-` cookie behavior has not been tested live (local verification ran over HTTP).
 - Authentication rate limiting / brute-force protection is not implemented.
 - Email verification and password recovery are not implemented.
 
 ### Planned Semester MVP (Not Yet Implemented)
-1. Demo social account connections (clearly labelled Demo Mode)
-2. Post composer with multi-target overrides & media references
-3. Per-platform content validation
-4. Approval workflow (submit, approve/reject with comment, reset on material edit)
-5. Scheduling (UTC instant + IANA timezone, reschedule/cancel)
-6. `DemoAdapter` execution (`DEMO_PUBLISHED`, **“Demo — not published”**, idempotency, retry rules, attempt history)
-7. Calendar & status dashboard backed by persisted workflow counts
+1. Post composer with multi-target overrides & media references
+2. Per-platform content validation
+3. Approval workflow (submit, approve/reject with comment, reset on material edit)
+4. Scheduling (UTC instant + IANA timezone, reschedule/cancel)
+5. `DemoAdapter` execution (`DEMO_PUBLISHED`, **“Demo — not published”**, idempotency, retry rules, attempt history)
+6. Calendar & full status dashboard backed by persisted workflow counts
 
 ### Deferred / Out of Semester MVP
 Billing and subscriptions, unified inbox/DMs, social listening, AI caption generation, mobile apps, white-labeling, advanced social analytics, multiple live platform integrations (at most one conditional live integration after proof of access), advanced invitations & enterprise administration, email notifications, email verification/password recovery, Google sign-in.

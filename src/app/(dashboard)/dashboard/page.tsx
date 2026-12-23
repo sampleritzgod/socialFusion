@@ -1,5 +1,6 @@
-import { CalendarClock, CheckCircle2, FileText, Link2, ShieldCheck } from "lucide-react";
+import { CalendarClock, CheckCircle2, FileText, ShieldCheck } from "lucide-react";
 import { Suspense } from "react";
+import { ConnectedAccountsStat } from "@/components/dashboard/connected-accounts-stat";
 import { GettingStartedCard } from "@/components/dashboard/getting-started-card";
 import { UpcomingPostsCard } from "@/components/dashboard/upcoming-posts-card";
 import { WorkflowOverviewCard } from "@/components/dashboard/workflow-overview-card";
@@ -39,15 +40,9 @@ export default function DashboardPage() {
       </Suspense>
 
       <section aria-label="Key metrics" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          title="Connected Accounts"
-          value={null}
-          icon={Link2}
-          tone="teal"
-          statusLabel="Planned"
-          hint="No connected accounts yet — Demo Mode channels come next"
-          className="sf-enter sf-delay-1"
-        />
+        <Suspense fallback={<Skeleton className="h-[168px] rounded-2xl" />}>
+          <ConnectedAccountsStat />
+        </Suspense>
         <StatCard
           title="Scheduled Posts"
           value={null}

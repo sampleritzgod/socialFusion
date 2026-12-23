@@ -35,6 +35,7 @@ export async function createWorkspaceAction(_prev: FormState, formData: FormData
   const org = await createOrganizationWithOwner(getDb(), user.id, parsed.data.name);
   await rememberActiveOrg(org.id);
   revalidatePath("/dashboard");
+  revalidatePath("/accounts");
   return { ok: true };
 }
 
@@ -48,4 +49,5 @@ export async function switchWorkspaceAction(formData: FormData) {
   if (!role) return;
   await rememberActiveOrg(parsed.data.organizationId);
   revalidatePath("/dashboard");
+  revalidatePath("/accounts");
 }
