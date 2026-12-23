@@ -216,6 +216,8 @@ model Post {
   title          String?
   content        String
   status         PostStatus @default(DRAFT)
+  /// Editorial planning date (UTC). Used by Posts/Calendar; NOT a publishing schedule.
+  plannedFor     DateTime?
   /// UTC. Required once status is SCHEDULED (enforced in service layer).
   scheduledAt    DateTime?
   createdAt      DateTime   @default(now())
@@ -230,6 +232,7 @@ model Post {
   @@unique([organizationId, id])
   @@index([organizationId, status, scheduledAt])
   @@index([organizationId, scheduledAt])
+  @@index([organizationId, plannedFor])
 }
 
 model PostTarget {

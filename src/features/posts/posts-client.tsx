@@ -1,0 +1,574 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  CalendarDays,
+  CheckCircle2,
+  Eye,
+  FileText,
+  Image as ImageIcon,
+  Pencil,
+  Plus,
+  Search,
+  Shield,
+  Trash2,
+  X,
+} from "lucide-react";
+import { EmptyState } from "@/components/shared/empty-state";
+import { FormAlert } from "@/components/shared/form-alert";
+import { LocalDateTime } from "@/components/shared/local-date-time";
+import { PageHeader } from "@/components/shared/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { PLATFORM_META, SUPPORTED_PLATFORMS, type SupportedPlatform } from "@/config/platforms";
+import { PlatformIcon } from "@/features/social-accounts/platform-icon";
+import { cn } from "@/lib/utils";
+import type { MediaItemDTO } from "@/schemas/media";
+import {
+  POST_STATUS_LABELS,
+  type EligibleSocialAccountDTO,
+  type PostItemDTO,
+  type PostStatusValue,
+  type PostSummaryDTO,
+} from "@/schemas/post";
+import { PostComposerDialog } from "./post-composer-dialog";
+import { PostDetailDialog } from "./post-detail-dialog";
+
+const STATUS_TABS: { value: "all" | PostStatusValue; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "DRAFT", label: "Drafts" },
+];
+
+export function PostsClient({
+  initialPosts,
+  initialSummary,
+  eligibleAccounts,
+  workspaceMedia,
+  currentUserId,
+  canCreate,
+  canManage,
+  roleLabel,
+  initialOpenComposer,
+}: {
+  initialPosts: PostItemDTO[];
+  initialSummary: PostSummaryDTO;
+  eligibleAccounts: EligibleSocialAccountDTO[];
+  workspaceMedia: MediaItemDTO[];
+  currentUserId: string;
+  canCreate: boolean;
+  canManage: boolean;
+  roleLabel: string;
+  initialOpenComposer: boolean;
+}) {
+  const router = useRouter();
+  const [posts, setPosts] = useState<PostItemDTO[]>(initialPosts);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | PostStatusValue>("all");
+  const [platformFilter, setPlatformFilter] = useState<"all" | SupportedPlatform>("all");
+
+  const [composerOpen, setComposerOpen] = useState(initialOpenComposer);
+  const [composerKey, setComposerKey] = useState(0);
+  const [editingPost, setEditingPost] = useState<PostItemDTO | null>(null);
+
+  const [detailPost, setDetailPost] = useState<PostItemDTO | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<PostItemDTO | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const summary = useMemo(() => {
+    if (posts === initialPosts) return initialSummary;
+    return {
+      totalCount: posts.length,
+      draftCount: posts.filter((p) => p.status === "DRAFT").length,
+      plannedCount: posts.filter((p) => Boolean(p.plannedForIso)).length,
+      withMediaCount: posts.filter((p) => p.media.length > 0).length,
+    };
+  }, [posts, initialPosts, initialSummary]);
+
+  const filteredPosts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return posts.filter((post) => {
+      if (statusFilter !== "all" && post.status !== statusFilter) return false;
+      if (
+        platformFilter !== "all" &&
+        !post.targets.some((t) => t.platform === platformFilter)
+      ) {
+        return false;
+      }
+      if (q) {
+        const hay = `${post.title ?? ""} ${post.content}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [posts, searchQuery, statusFilter, platformFilter]);
+
+  function canEditPost(post: PostItemDTO): boolean {
+    if (post.status !== "DRAFT") return false;
+    if (canManage) return true;
+    return canCreate && post.authorId === currentUserId;
+  }
+
+  function canDeletePost(post: PostItemDTO): boolean {
+    return canManage && post.status === "DRAFT";
+  }
+
+  function openNewComposer() {
+    setEditingPost(null);
+    setComposerKey((k) => k + 1);
+    setComposerOpen(true);
+  }
+
+  function openEditComposer(post: PostItemDTO) {
+    setEditingPost(post);
+    setComposerKey((k) => k + 1);
+    setComposerOpen(true);
+  }
+
+  function handleSaved(saved: PostItemDTO, mode: "created" | "updated") {
+    setErrorMessage(null);
+    setSuccessMessage(
+      mode === "created"
+        ? `Saved draft "${saved.title ?? "Untitled draft"}".`
+        : `Updated draft "${saved.title ?? "Untitled draft"}".`,
+    );
+    setPosts((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
+    if (detailPost?.id === saved.id) {
+      setDetailPost(saved);
+    }
+    router.refresh();
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const res = await fetch(`/api/posts/${encodeURIComponent(deleteTarget.id)}`, {
+        method: "DELETE",
+      });
+      const payload = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setDeleteError(payload.error ?? "Could not delete draft. Please try again.");
+        return;
+      }
+      const removedLabel = deleteTarget.title ?? "Untitled draft";
+      setPosts((prev) => prev.filter((p) => p.id !== deleteTarget.id));
+      if (detailPost?.id === deleteTarget.id) setDetailPost(null);
+      setDeleteTarget(null);
+      setErrorMessage(null);
+      setSuccessMessage(`Deleted draft "${removedLabel}".`);
+      router.refresh();
+    } catch {
+      setDeleteError("Network error while deleting draft. Please try again.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  const hasFilters =
+    searchQuery.trim().length > 0 || statusFilter !== "all" || platformFilter !== "all";
+
+  return (
+    <>
+      <div className="sf-enter">
+        <PageHeader
+          title="Posts"
+          description="Compose, organize, and plan drafts for your workspace social accounts. Drafts are never published automatically."
+          actions={
+            canCreate ? (
+              <Button type="button" onClick={openNewComposer}>
+                <Plus className="size-4" aria-hidden />
+                New draft
+              </Button>
+            ) : (
+              <Badge variant="muted" className="gap-1.5 py-1 text-xs capitalize">
+                <Shield className="size-3.5" aria-hidden />
+                Read-only ({roleLabel})
+              </Badge>
+            )
+          }
+        />
+      </div>
+
+      {errorMessage ? (
+        <div className="sf-enter sf-delay-1 mb-5">
+          <FormAlert>{errorMessage}</FormAlert>
+        </div>
+      ) : null}
+
+      {successMessage ? (
+        <div
+          role="status"
+          className="sf-enter sf-delay-1 mb-5 flex items-center justify-between gap-2.5 rounded-xl border border-success/25 bg-success/10 px-4 py-3 text-sm text-success"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <CheckCircle2 className="size-4 shrink-0" aria-hidden />
+            <p className="truncate">{successMessage}</p>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-7 shrink-0 text-success hover:bg-success/15 hover:text-success"
+            aria-label="Dismiss message"
+            onClick={() => setSuccessMessage(null)}
+          >
+            <X className="size-3.5" />
+          </Button>
+        </div>
+      ) : null}
+
+      {/* Summary metrics */}
+      <section aria-label="Posts summary" className="sf-enter sf-delay-1 mb-6 grid gap-4 sm:grid-cols-3">
+        <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
+          <p className="text-xs font-medium text-muted-foreground">Drafts</p>
+          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
+            {summary.draftCount}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">Saved in workspace, not published</p>
+        </div>
+        <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
+          <p className="text-xs font-medium text-muted-foreground">With planned date</p>
+          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
+            {summary.plannedCount}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">Editorial planning target only</p>
+        </div>
+        <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
+          <p className="text-xs font-medium text-muted-foreground">With attached media</p>
+          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
+            {summary.withMediaCount}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">Linked from Media Library</p>
+        </div>
+      </section>
+
+      {/* Filters */}
+      <section
+        aria-label="Filter posts"
+        className="sf-enter sf-delay-2 mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"
+      >
+        <div className="relative w-full lg:max-w-sm">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden
+          />
+          <Input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search titles or captions…"
+            aria-label="Search posts"
+            className="pr-9 pl-9"
+          />
+          {searchQuery ? (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              aria-label="Clear search"
+              className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-md p-1 text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-3.5" />
+            </button>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="Filter by status"
+            className="inline-flex items-center gap-1 rounded-xl border border-border bg-secondary/50 p-1"
+          >
+            {STATUS_TABS.map((tab) => {
+              const active = statusFilter === tab.value;
+              return (
+                <button
+                  key={tab.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setStatusFilter(tab.value)}
+                  className={cn(
+                    "cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-colors",
+                    active
+                      ? "bg-card text-foreground shadow-[0_1px_2px_rgba(7,29,22,0.08)] dark:bg-[#103227] dark:text-[#5EBE97]"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <select
+            aria-label="Filter by platform"
+            value={platformFilter}
+            onChange={(e) => setPlatformFilter(e.target.value as "all" | SupportedPlatform)}
+            className="h-9 rounded-[10px] border border-input bg-card px-3 text-xs font-medium text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 focus-visible:outline-none dark:bg-secondary/50"
+          >
+            <option value="all">All platforms</option>
+            {SUPPORTED_PLATFORMS.map((platform) => (
+              <option key={platform} value={platform}>
+                {PLATFORM_META[platform].shortLabel}
+              </option>
+            ))}
+          </select>
+
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {filteredPosts.length} {filteredPosts.length === 1 ? "post" : "posts"}
+          </span>
+        </div>
+      </section>
+
+      {/* Post list or empty states */}
+      {posts.length === 0 ? (
+        <div className="sf-enter sf-delay-3">
+          <EmptyState
+            icon={FileText}
+            title="No posts yet"
+            description={
+              canCreate
+                ? "Create your first draft to write a caption, pick verified accounts, attach Media Library images, and set a planning date."
+                : "No drafts have been created in this workspace yet. Ask an Owner, Admin, or Editor to create a draft."
+            }
+            action={
+              canCreate ? (
+                <Button type="button" onClick={openNewComposer}>
+                  <Plus className="size-4" aria-hidden />
+                  Create first draft
+                </Button>
+              ) : undefined
+            }
+          />
+        </div>
+      ) : filteredPosts.length === 0 ? (
+        <div className="sf-enter sf-delay-3">
+          <EmptyState
+            icon={Search}
+            title="No matching posts"
+            description={
+              hasFilters
+                ? "No drafts match your current search, status, or platform filters."
+                : "Try adjusting your filters."
+            }
+            action={
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setSearchQuery("");
+                  setStatusFilter("all");
+                  setPlatformFilter("all");
+                }}
+              >
+                Clear filters
+              </Button>
+            }
+          />
+        </div>
+      ) : (
+        <section aria-label="Workspace posts" className="sf-enter sf-delay-3 grid gap-4 md:grid-cols-2">
+          {filteredPosts.map((post) => {
+            const allowEdit = canEditPost(post);
+            const allowDelete = canDeletePost(post);
+            return (
+              <Card
+                key={post.id}
+                className="flex h-full flex-col gap-3.5 p-5 hover:border-primary/25 dark:hover:border-[#5EBE97]/25"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+                      {post.title ?? "Untitled draft"}
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      By {post.authorLabel} · Updated <LocalDateTime iso={post.updatedAtIso} />
+                    </p>
+                  </div>
+                  <Badge variant={post.status === "DRAFT" ? "muted" : "secondary"} className="shrink-0">
+                    {POST_STATUS_LABELS[post.status]}
+                  </Badge>
+                </div>
+
+                <p className="line-clamp-3 text-[13.5px] leading-relaxed text-foreground/90 whitespace-pre-wrap">
+                  {post.content}
+                </p>
+
+                {post.media.length > 0 ? (
+                  <div className="flex items-center gap-2 overflow-hidden">
+                    {post.media.slice(0, 4).map((media) => (
+                      <div
+                        key={media.id}
+                        className="size-12 shrink-0 overflow-hidden rounded-lg border border-border bg-secondary/45"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={media.fileUrl}
+                          alt={media.name}
+                          className="size-full object-cover"
+                        />
+                      </div>
+                    ))}
+                    {post.media.length > 4 ? (
+                      <span className="inline-flex size-12 shrink-0 items-center justify-center rounded-lg border border-border bg-secondary text-xs font-semibold text-muted-foreground">
+                        +{post.media.length - 4}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {post.targets.length === 0 ? (
+                    <Badge variant="outline" className="text-[11px]">
+                      General draft
+                    </Badge>
+                  ) : (
+                    post.targets.map((target) => (
+                      <Badge key={target.id} variant="outline" className="gap-1 text-[11px]">
+                        <PlatformIcon platform={target.platform} className="size-3" />
+                        {target.displayName}
+                      </Badge>
+                    ))
+                  )}
+                  {post.media.length > 0 ? (
+                    <Badge variant="outline" className="gap-1 text-[11px]">
+                      <ImageIcon className="size-3" aria-hidden />
+                      {post.media.length}
+                    </Badge>
+                  ) : null}
+                </div>
+
+                <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-[11px] text-muted-foreground">
+                  <span className="inline-flex items-center gap-1 tabular-nums">
+                    <CalendarDays className="size-3.5" aria-hidden />
+                    {post.plannedForIso ? (
+                      <>
+                        Planned: <LocalDateTime iso={post.plannedForIso} className="text-foreground/85" />
+                      </>
+                    ) : (
+                      "No planned date"
+                    )}
+                  </span>
+
+                  <div className="flex items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-8 text-xs"
+                      onClick={() => setDetailPost(post)}
+                    >
+                      <Eye className="size-3.5" aria-hidden />
+                      Details
+                    </Button>
+                    {allowEdit ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-8"
+                        aria-label={`Edit ${post.title ?? "draft"}`}
+                        onClick={() => openEditComposer(post)}
+                      >
+                        <Pencil className="size-3.5" aria-hidden />
+                      </Button>
+                    ) : null}
+                    {allowDelete ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        aria-label={`Delete ${post.title ?? "draft"}`}
+                        onClick={() => {
+                          setDeleteError(null);
+                          setDeleteTarget(post);
+                        }}
+                      >
+                        <Trash2 className="size-3.5" aria-hidden />
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </section>
+      )}
+
+      <PostComposerDialog
+        key={`${composerKey}-${editingPost?.id ?? "new"}`}
+        open={composerOpen}
+        onOpenChange={setComposerOpen}
+        editingPost={editingPost}
+        eligibleAccounts={eligibleAccounts}
+        workspaceMedia={workspaceMedia}
+        onSaved={handleSaved}
+      />
+
+      <PostDetailDialog
+        post={detailPost}
+        open={Boolean(detailPost)}
+        onOpenChange={(next) => {
+          if (!next) setDetailPost(null);
+        }}
+        canEdit={detailPost ? canEditPost(detailPost) : false}
+        canDelete={detailPost ? canDeletePost(detailPost) : false}
+        onEdit={openEditComposer}
+        onDelete={(post) => {
+          setDeleteError(null);
+          setDeleteTarget(post);
+        }}
+      />
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open && !deleting) {
+            setDeleteTarget(null);
+            setDeleteError(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete draft &ldquo;{deleteTarget?.title ?? "Untitled draft"}&rdquo;?</DialogTitle>
+            <DialogDescription>
+              This permanently removes this draft and its account target links. Any attached images
+              in your Media Library will be preserved.
+            </DialogDescription>
+          </DialogHeader>
+
+          {deleteError ? <FormAlert>{deleteError}</FormAlert> : null}
+
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button type="button" variant="outline" disabled={deleting}>
+                Cancel
+              </Button>
+            </DialogClose>
+            <Button type="button" variant="destructive" disabled={deleting} onClick={confirmDelete}>
+              {deleting ? "Deleting…" : "Delete draft"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

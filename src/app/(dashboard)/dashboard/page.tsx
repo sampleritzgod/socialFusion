@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { CalendarClock, CheckCircle2, FileText, ShieldCheck } from "lucide-react";
 import { Suspense } from "react";
 import { ConnectedAccountsStat } from "@/components/dashboard/connected-accounts-stat";
@@ -7,7 +8,6 @@ import { WorkflowOverviewCard } from "@/components/dashboard/workflow-overview-c
 import { WorkspaceActivityCard } from "@/components/dashboard/workspace-activity-card";
 import { PageHeader } from "@/components/shared/page-header";
 import { StatCard } from "@/components/shared/stat-card";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WorkspaceBanner } from "@/features/workspace/workspace-banner";
@@ -22,15 +22,12 @@ export default function DashboardPage() {
           title="Dashboard"
           description="Plan, review, and schedule social content across your workspace channels."
           actions={
-            <div className="flex items-center gap-2">
-              <Button disabled aria-disabled="true">
+            <Button asChild>
+              <Link href="/posts?new=1">
                 <FileText aria-hidden />
-                New post
-              </Button>
-              <Badge variant="muted" className="py-1 text-[11px]">
-                Composer planned
-              </Badge>
-            </div>
+                New draft
+              </Link>
+            </Button>
           }
         />
       </div>
