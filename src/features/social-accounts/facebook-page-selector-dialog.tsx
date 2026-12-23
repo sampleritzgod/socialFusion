@@ -3,6 +3,7 @@
 import { useActionState, useState } from "react";
 import { Check } from "lucide-react";
 import { FormAlert } from "@/components/shared/form-alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -30,11 +31,15 @@ export type SelectableFacebookPage = {
  */
 export function FacebookPageSelectorDialog({
   pages,
+  connectedPageIds = [],
 }: {
   pages: SelectableFacebookPage[];
+  connectedPageIds?: string[];
 }) {
   const [selectedPageId, setSelectedPageId] = useState(pages[0]?.pageId ?? "");
   const [state, action, pending] = useActionState(confirmFacebookPageAction, {});
+  const connectedSet = new Set(connectedPageIds);
+  const isSelectedConnected = connectedSet.has(selectedPageId);
 
   return (
     <Dialog open>
@@ -76,7 +81,14 @@ export function FacebookPageSelectorDialog({
                     <PlatformIcon platform="FACEBOOK" className="size-4" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-foreground">{page.name}</p>
+                    <div className="flex items-center gap-2">
+                      <p className="truncate text-sm font-semibold text-foreground">{page.name}</p>
+                      {connectedSet.has(page.pageId) ? (
+                        <Badge variant="success" className="shrink-0">
+                          Connected
+                        </Badge>
+                      ) : null}
+                    </div>
                     <p className="truncate text-xs text-muted-foreground">
                       {page.category ?? "Facebook Page"}
                       {page.username ? ` · @${page.username}` : ""}
@@ -100,7 +112,11 @@ export function FacebookPageSelectorDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={pending || !selectedPageId}>
-              {pending ? "Verifying Page…" : "Connect selected Page"}
+              {pending
+                ? "Verifying Page…"
+                : isSelectedConnected
+                  ? "Update selected Page"
+                  : "Connect selected Page"}
             </Button>
           </DialogFooter>
         </form>

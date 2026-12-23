@@ -36,7 +36,11 @@ export async function GET(request: NextRequest) {
     returnTo: "/accounts",
   });
 
-  const authorizeUrl = buildFacebookAuthorizeUrl({ state: stateToken, codeChallenge });
+  const authorizeUrl = buildFacebookAuthorizeUrl({
+    state: stateToken,
+    codeChallenge,
+    rerequest: intent === "reconnect",
+  });
   const response = NextResponse.redirect(authorizeUrl);
   response.cookies.set(`${OAUTH_NONCE_COOKIE}_fb`, stateToken, {
     httpOnly: true,

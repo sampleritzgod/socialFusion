@@ -63,6 +63,20 @@ function formatShortDate(date: Date | null): string | null {
   }).format(date);
 }
 
+function formatDateTimeUtc(date: Date | null): string | null {
+  if (!date) return null;
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "UTC",
+    timeZoneName: "short",
+  }).format(date);
+}
+
 type PendingFacebookPayload = {
   scopes: string[];
   intent: "connect" | "reconnect";
@@ -140,16 +154,26 @@ export async function AccountsView({
   const successMessage =
     typeof params.connected === "string" ? SUCCESS_MESSAGES[params.connected] ?? null : null;
 
+  const connectedFacebookAccounts = accounts.filter(
+    (a) => a.platform === "FACEBOOK" && a.status === "ACTIVE" && Boolean(a.lastVerifiedAt),
+  );
+  const connectedFacebookCount = connectedFacebookAccounts.length;
+  const connectedFacebookPageIds = connectedFacebookAccounts.map((a) => a.platformAccountId);
+  const connectedInstagramCount = accounts.filter(
+    (a) => a.platform === "INSTAGRAM" && a.status === "ACTIVE" && Boolean(a.lastVerifiedAt),
+  ).length;
+
   const cards: SocialAccountCardData[] = accounts.map((account) => ({
     id: account.id,
     platform: account.platform,
     platformAccountId: account.platformAccountId,
     displayName: account.displayName,
     handle: account.handle,
+    avatarUrl: account.avatarUrl,
     accountType: account.accountType,
     status: account.status,
     scopes: account.scopes,
-    lastVerifiedAtLabel: formatShortDate(account.lastVerifiedAt),
+    lastVerifiedAtLabel: formatDateTimeUtc(account.lastVerifiedAt),
     tokenExpiresAtLabel: formatShortDate(account.tokenExpiresAt),
     lastError: account.lastError,
     addedByLabel: account.connectedBy?.name ?? account.connectedBy?.email ?? "Workspace member",
@@ -157,6 +181,10 @@ export async function AccountsView({
 
   const anyMissingConfig = !encryptionConfigured || !facebookConfigured || !instagramConfigured;
   const partialReady = encryptionConfigured && (facebookConfigured || instagramConfigured) && anyMissingConfig;
+  const calmFacebookConnectedBanner =
+    encryptionConfigured && facebookConfigured && !instagramConfigured && connectedFacebookCount > 0;
+  const calmInstagramConnectedBanner =
+    encryptionConfigured && instagramConfigured && !facebookConfigured && connectedInstagramCount > 0;
   const missingDetails: string[] = [];
   if (!encryptionConfigured) {
     missingDetails.push(
@@ -177,7 +205,12 @@ export async function AccountsView({
 
   return (
     <>
-      {pendingPages ? <FacebookPageSelectorDialog pages={pendingPages} /> : null}
+      {pendingPages ? (
+        <FacebookPageSelectorDialog
+          pages={pendingPages}
+          connectedPageIds={connectedFacebookPageIds}
+        />
+      ) : null}
 
       <div className="sf-enter">
         <PageHeader
@@ -187,12 +220,22 @@ export async function AccountsView({
             canManage ? (
               <div className="flex flex-wrap items-center gap-2">
                 {facebookConfigured ? (
-                  <Button asChild>
-                    <a href="/api/integrations/facebook/start">
-                      <PlatformIcon platform="FACEBOOK" className="size-4" />
-                      Connect Facebook Page
-                    </a>
-                  </Button>
+                  connectedFacebookCount > 0 ? (
+                    <Button asChild variant="secondary">
+                      <a href="/api/integrations/facebook/start?intent=reconnect">
+                        <CheckCircle2 className="size-3.5 text-success" aria-hidden />
+                        <PlatformIcon platform="FACEBOOK" className="size-4" />
+                        Add / Change Facebook Page
+                      </a>
+                    </Button>
+                  ) : (
+                    <Button asChild>
+                      <a href="/api/integrations/facebook/start">
+                        <PlatformIcon platform="FACEBOOK" className="size-4" />
+                        Connect Facebook Page
+                      </a>
+                    </Button>
+                  )
                 ) : (
                   <Button
                     disabled
@@ -204,12 +247,22 @@ export async function AccountsView({
                 )}
 
                 {instagramConfigured ? (
-                  <Button asChild variant="outline">
-                    <a href="/api/integrations/instagram/start">
-                      <PlatformIcon platform="INSTAGRAM" className="size-4" />
-                      Connect Instagram
-                    </a>
-                  </Button>
+                  connectedInstagramCount > 0 ? (
+                    <Button asChild variant="secondary">
+                      <a href="/api/integrations/instagram/start?intent=reconnect">
+                        <CheckCircle2 className="size-3.5 text-success" aria-hidden />
+                        <PlatformIcon platform="INSTAGRAM" className="size-4" />
+                        Add / Change Instagram
+                      </a>
+                    </Button>
+                  ) : (
+                    <Button asChild variant="outline">
+                      <a href="/api/integrations/instagram/start">
+                        <PlatformIcon platform="INSTAGRAM" className="size-4" />
+                        Connect Instagram
+                      </a>
+                    </Button>
+                  )
                 ) : (
                   <Button
                     variant="outline"
@@ -247,7 +300,49 @@ export async function AccountsView({
         </div>
       ) : null}
 
-      {anyMissingConfig ? (
+      {calmFacebookConnectedBanner ? (
+        <div className="sf-enter sf-delay-1 sf-card-surface mb-6 flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-border bg-secondary/40 px-4 py-3.5">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5 text-[13px] leading-relaxed text-foreground">
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
+            <div className="space-y-0.5">
+              <p className="font-semibold">Facebook Page connected — Instagram setup pending</p>
+              <p className="text-xs text-muted-foreground">
+                Your workspace has {connectedFacebookCount} verified Facebook{" "}
+                {connectedFacebookCount === 1 ? "Page" : "Pages"} connected. Add{" "}
+                <code className="font-mono">META_INSTAGRAM_APP_ID</code>,{" "}
+                <code className="font-mono">META_INSTAGRAM_APP_SECRET</code>, and{" "}
+                <code className="font-mono">META_INSTAGRAM_REDIRECT_URI</code> in{" "}
+                <code className="font-mono">.env</code> and restart the server to connect Instagram
+                Professional accounts.
+              </p>
+            </div>
+          </div>
+          <Badge variant="muted" className="shrink-0">
+            Instagram pending
+          </Badge>
+        </div>
+      ) : calmInstagramConnectedBanner ? (
+        <div className="sf-enter sf-delay-1 sf-card-surface mb-6 flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-border bg-secondary/40 px-4 py-3.5">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5 text-[13px] leading-relaxed text-foreground">
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
+            <div className="space-y-0.5">
+              <p className="font-semibold">Instagram connected — Facebook setup pending</p>
+              <p className="text-xs text-muted-foreground">
+                Your workspace has {connectedInstagramCount} verified Instagram Professional{" "}
+                {connectedInstagramCount === 1 ? "account" : "accounts"} connected. Add{" "}
+                <code className="font-mono">META_APP_ID</code>,{" "}
+                <code className="font-mono">META_APP_SECRET</code>, and{" "}
+                <code className="font-mono">META_FACEBOOK_REDIRECT_URI</code> in{" "}
+                <code className="font-mono">.env</code> and restart the server to connect Facebook
+                Pages.
+              </p>
+            </div>
+          </div>
+          <Badge variant="muted" className="shrink-0">
+            Facebook pending
+          </Badge>
+        </div>
+      ) : anyMissingConfig ? (
         <div className="sf-enter sf-delay-1 sf-card-surface mb-6 flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-warning/25 bg-warning/[0.08] px-4 py-3.5">
           <div className="flex min-w-0 flex-1 items-start gap-2.5 text-[13px] leading-relaxed text-foreground">
             <CircleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />

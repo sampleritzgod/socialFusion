@@ -1,0 +1,17 @@
+import { Suspense } from "react";
+import { PostsView } from "@/features/posts/posts-view";
+import PostsLoading from "./loading";
+
+export const metadata = { title: "Posts" };
+
+export default function PostsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ new?: string }>;
+}) {
+  return (
+    <Suspense fallback={<PostsLoading />}>
+      <PostsView searchParams={searchParams} />
+    </Suspense>
+  );
+}

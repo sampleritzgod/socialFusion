@@ -1,0 +1,70 @@
+import { connection } from "next/server";
+import { Building2 } from "lucide-react";
+import { EmptyState } from "@/components/shared/empty-state";
+import { PageHeader } from "@/components/shared/page-header";
+import { getOrgContext } from "@/lib/dal";
+import { getDb } from "@/lib/db";
+import { can } from "@/lib/permissions";
+import { listWorkspaceMedia } from "@/services/media/media-service";
+import {
+  getWorkspacePostSummary,
+  listEligibleSocialAccounts,
+  listWorkspacePosts,
+} from "@/services/posts/post-service";
+import { PostsClient } from "./posts-client";
+
+/** Reads authenticated workspace-scoped drafts, eligible accounts, and media; render inside <Suspense>. */
+export async function PostsView({
+  searchParams,
+}: {
+  searchParams: Promise<{ new?: string }>;
+}) {
+  await connection();
+  const [{ active, user }, params] = await Promise.all([getOrgContext(), searchParams]);
+
+  if (!active) {
+    return (
+      <>
+        <PageHeader
+          title="Posts"
+          description="Draft, organize, and prepare content for your workspace social accounts."
+        />
+        <EmptyState
+          icon={Building2}
+          title="No active workspace"
+          description="Create or select a workspace from the sidebar menu to view and create post drafts."
+        />
+      </>
+    );
+  }
+
+  const db = getDb();
+  const ctx = {
+    organizationId: active.organization.id,
+    role: active.role,
+  };
+
+  const [initialPosts, initialSummary, eligibleAccounts, workspaceMedia] = await Promise.all([
+    listWorkspacePosts(db, ctx),
+    getWorkspacePostSummary(db, ctx),
+    listEligibleSocialAccounts(db, ctx),
+    listWorkspaceMedia(db, ctx),
+  ]);
+
+  const canCreate = can(active.role, "post:write");
+  const canManage = can(active.role, "post:manage");
+
+  return (
+    <PostsClient
+      initialPosts={initialPosts}
+      initialSummary={initialSummary}
+      eligibleAccounts={eligibleAccounts}
+      workspaceMedia={workspaceMedia}
+      currentUserId={user.id}
+      canCreate={canCreate}
+      canManage={canManage}
+      roleLabel={active.role.toLowerCase()}
+      initialOpenComposer={canCreate && params.new === "1"}
+    />
+  );
+}

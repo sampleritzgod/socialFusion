@@ -37,6 +37,9 @@ yarn-error.log*
 # generated prisma client
 /src/generated
 
+# local private media storage
+/.data/
+
 # vercel
 .vercel
 

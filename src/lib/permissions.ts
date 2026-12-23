@@ -9,8 +9,10 @@ export const permissions = [
   "member:manage",
   "account:manage",
   "post:write",
+  "post:manage",
   "post:approve",
   "media:write",
+  "media:manage",
   "read",
 ] as const;
 
@@ -18,7 +20,16 @@ export type Permission = (typeof permissions)[number];
 
 const matrix: Record<OrgRole, readonly Permission[]> = {
   OWNER: permissions,
-  ADMIN: ["member:manage", "account:manage", "post:write", "post:approve", "media:write", "read"],
+  ADMIN: [
+    "member:manage",
+    "account:manage",
+    "post:write",
+    "post:manage",
+    "post:approve",
+    "media:write",
+    "media:manage",
+    "read",
+  ],
   EDITOR: ["post:write", "media:write", "read"],
   VIEWER: ["read"],
 };

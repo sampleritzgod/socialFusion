@@ -1,0 +1,389 @@
+import "server-only";
+import {
+  ConnectionMode,
+  PostStatus,
+  PostTargetStatus,
+  SocialAccountStatus,
+} from "@/generated/prisma/enums";
+import type { Prisma, PrismaClient } from "@/generated/prisma/client";
+import { can } from "@/lib/permissions";
+import {
+  assertAffectedCount,
+  assertOrgMedia,
+  assertOrgMember,
+  assertOrgSocialAccounts,
+  assertTenantRecord,
+  scopeByOrg,
+  scopeRecordByOrg,
+  TenantForbiddenError,
+  type TenantContext,
+} from "@/lib/tenant";
+import type { SupportedPlatform } from "@/config/platforms";
+import {
+  createDraftPostSchema,
+  updateDraftPostSchema,
+  type EligibleSocialAccountDTO,
+  type PostItemDTO,
+  type PostSummaryDTO,
+} from "@/schemas/post";
+import { MEDIA_SELECT, serializeMediaItem } from "@/services/media/media-service";
+
+type Db = PrismaClient | Prisma.TransactionClient;
+
+export class PostNotEditableError extends Error {
+  constructor(message = "Only draft posts can be edited or deleted.") {
+    super(message);
+    this.name = "PostNotEditableError";
+  }
+}
+
+export class IneligibleSocialAccountError extends Error {
+  constructor(
+    message = "One or more selected social accounts are not verified and active. Reconnect them in Social Accounts first.",
+  ) {
+    super(message);
+    this.name = "IneligibleSocialAccountError";
+  }
+}
+
+const POST_SELECT = {
+  id: true,
+  organizationId: true,
+  authorId: true,
+  title: true,
+  content: true,
+  status: true,
+  plannedFor: true,
+  scheduledAt: true,
+  createdAt: true,
+  updatedAt: true,
+  author: {
+    select: { id: true, name: true, email: true },
+  },
+  targets: {
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      socialAccountId: true,
+      socialAccount: {
+        select: {
+          id: true,
+          platform: true,
+          displayName: true,
+          handle: true,
+          status: true,
+        },
+      },
+    },
+  },
+  media: {
+    orderBy: { createdAt: "asc" },
+    select: MEDIA_SELECT,
+  },
+} satisfies Prisma.PostSelect;
+
+type PostRecord = Prisma.PostGetPayload<{ select: typeof POST_SELECT }>;
+
+function serializePostItem(record: PostRecord): PostItemDTO {
+  return {
+    id: record.id,
+    title: record.title,
+    content: record.content,
+    status: record.status,
+    plannedForIso: record.plannedFor ? record.plannedFor.toISOString() : null,
+    createdAtIso: record.createdAt.toISOString(),
+    updatedAtIso: record.updatedAt.toISOString(),
+    authorId: record.authorId,
+    authorLabel: record.author.name ?? record.author.email,
+    targets: record.targets.map((target) => ({
+      id: target.id,
+      socialAccountId: target.socialAccountId,
+      platform: target.socialAccount.platform,
+      displayName: target.socialAccount.displayName,
+      handle: target.socialAccount.handle,
+      accountStatus: target.socialAccount.status,
+    })),
+    media: record.media.map(serializeMediaItem),
+  };
+}
+
+/**
+ * Returns only verified, active LIVE social accounts belonging to the current
+ * workspace. Never selects encrypted token columns or secrets.
+ */
+export async function listEligibleSocialAccounts(
+  db: Db,
+  ctx: Pick<TenantContext, "organizationId" | "role">,
+): Promise<EligibleSocialAccountDTO[]> {
+  if (!can(ctx.role, "read")) {
+    throw new TenantForbiddenError();
+  }
+  const rows = await db.socialAccount.findMany({
+    where: scopeByOrg(ctx, {
+      mode: ConnectionMode.LIVE,
+      status: SocialAccountStatus.ACTIVE,
+      lastVerifiedAt: { not: null },
+    }),
+    select: {
+      id: true,
+      platform: true,
+      displayName: true,
+      handle: true,
+      accountType: true,
+      avatarUrl: true,
+    },
+    orderBy: [{ platform: "asc" }, { displayName: "asc" }],
+  });
+  return rows;
+}
+
+async function assertEligibleLiveAccounts(
+  db: Db,
+  ctx: Pick<TenantContext, "organizationId">,
+  socialAccountIds: readonly string[],
+): Promise<void> {
+  if (socialAccountIds.length === 0) return;
+  await assertOrgSocialAccounts(db, ctx, socialAccountIds);
+
+  const eligibleCount = await db.socialAccount.count({
+    where: scopeByOrg(ctx, {
+      id: { in: [...socialAccountIds] },
+      mode: ConnectionMode.LIVE,
+      status: SocialAccountStatus.ACTIVE,
+      lastVerifiedAt: { not: null },
+    }),
+  });
+  if (eligibleCount !== socialAccountIds.length) {
+    throw new IneligibleSocialAccountError();
+  }
+}
+
+export async function listWorkspacePosts(
+  db: Db,
+  ctx: Pick<TenantContext, "organizationId" | "role">,
+  filters?: { q?: string; status?: "all" | PostStatus; platform?: "all" | SupportedPlatform },
+): Promise<PostItemDTO[]> {
+  if (!can(ctx.role, "read")) {
+    throw new TenantForbiddenError();
+  }
+
+  const extra: Prisma.PostWhereInput = {};
+  if (filters?.status && filters.status !== "all") {
+    extra.status = filters.status;
+  }
+  if (filters?.platform && filters.platform !== "all") {
+    extra.targets = {
+      some: {
+        organizationId: ctx.organizationId,
+        socialAccount: { platform: filters.platform },
+      },
+    };
+  }
+  const trimmedQ = filters?.q?.trim();
+  if (trimmedQ) {
+    extra.OR = [
+      { title: { contains: trimmedQ, mode: "insensitive" } },
+      { content: { contains: trimmedQ, mode: "insensitive" } },
+    ];
+  }
+
+  const rows = await db.post.findMany({
+    where: scopeByOrg(ctx, extra),
+    select: POST_SELECT,
+    orderBy: [{ updatedAt: "desc" }],
+  });
+
+  return rows.map(serializePostItem);
+}
+
+export async function getWorkspacePostSummary(
+  db: Db,
+  ctx: Pick<TenantContext, "organizationId" | "role">,
+): Promise<PostSummaryDTO> {
+  if (!can(ctx.role, "read")) {
+    throw new TenantForbiddenError();
+  }
+  const [totalCount, draftCount, plannedCount, withMediaCount] = await Promise.all([
+    db.post.count({ where: scopeByOrg(ctx) }),
+    db.post.count({ where: scopeByOrg(ctx, { status: PostStatus.DRAFT }) }),
+    db.post.count({ where: scopeByOrg(ctx, { plannedFor: { not: null } }) }),
+    db.post.count({ where: scopeByOrg(ctx, { media: { some: {} } }) }),
+  ]);
+  return { totalCount, draftCount, plannedCount, withMediaCount };
+}
+
+export async function getWorkspacePostById(
+  db: Db,
+  ctx: Pick<TenantContext, "organizationId" | "role">,
+  postId: string,
+): Promise<PostItemDTO> {
+  if (!can(ctx.role, "read")) {
+    throw new TenantForbiddenError();
+  }
+  const record = await db.post.findFirst({
+    where: scopeRecordByOrg(ctx, postId),
+    select: POST_SELECT,
+  });
+  return serializePostItem(assertTenantRecord(record, "Post"));
+}
+
+/**
+ * Creates a workspace draft post (`status: DRAFT`, `scheduledAt: null`).
+ * Never schedules or publishes content.
+ */
+export async function createDraftPost(
+  db: PrismaClient,
+  ctx: TenantContext,
+  rawInput: unknown,
+): Promise<PostItemDTO> {
+  if (!can(ctx.role, "post:write")) {
+    throw new TenantForbiddenError("You do not have permission to create drafts in this workspace.");
+  }
+  await assertOrgMember(db, ctx.organizationId, ctx.userId);
+
+  const parsed = createDraftPostSchema.parse(rawInput);
+  const plannedForDate = parsed.plannedFor ? new Date(parsed.plannedFor) : null;
+
+  const created = await db.$transaction(async (tx) => {
+    await assertEligibleLiveAccounts(tx, ctx, parsed.socialAccountIds);
+    await assertOrgMedia(tx, ctx, parsed.mediaIds);
+
+    const post = await tx.post.create({
+      data: {
+        organizationId: ctx.organizationId,
+        authorId: ctx.userId,
+        title: parsed.title,
+        content: parsed.content,
+        status: PostStatus.DRAFT,
+        plannedFor: plannedForDate,
+        scheduledAt: null,
+        media:
+          parsed.mediaIds.length > 0
+            ? { connect: parsed.mediaIds.map((id) => ({ id })) }
+            : undefined,
+      },
+      select: { id: true },
+    });
+
+    if (parsed.socialAccountIds.length > 0) {
+      await tx.postTarget.createMany({
+        data: parsed.socialAccountIds.map((socialAccountId) => ({
+          organizationId: ctx.organizationId,
+          postId: post.id,
+          socialAccountId,
+          status: PostTargetStatus.QUEUED,
+        })),
+      });
+    }
+
+    return tx.post.findUniqueOrThrow({
+      where: { organizationId_id: { organizationId: ctx.organizationId, id: post.id } },
+      select: POST_SELECT,
+    });
+  });
+
+  return serializePostItem(created);
+}
+
+/**
+ * Updates an eligible draft post (`status: DRAFT`).
+ * Owners and Admins may edit any draft; Editors may edit only their own drafts.
+ */
+export async function updateDraftPost(
+  db: PrismaClient,
+  ctx: TenantContext,
+  postId: string,
+  rawInput: unknown,
+): Promise<PostItemDTO> {
+  if (!can(ctx.role, "post:write")) {
+    throw new TenantForbiddenError("You do not have permission to edit drafts in this workspace.");
+  }
+  await assertOrgMember(db, ctx.organizationId, ctx.userId);
+
+  const parsed = updateDraftPostSchema.parse(rawInput);
+  const plannedForDate = parsed.plannedFor ? new Date(parsed.plannedFor) : null;
+
+  const updated = await db.$transaction(async (tx) => {
+    const existing = assertTenantRecord(
+      await tx.post.findFirst({
+        where: scopeRecordByOrg(ctx, postId),
+        select: { id: true, authorId: true, status: true },
+      }),
+      "Post",
+    );
+
+    if (!can(ctx.role, "post:manage") && existing.authorId !== ctx.userId) {
+      throw new TenantForbiddenError("You can only edit drafts you created.");
+    }
+
+    if (existing.status !== PostStatus.DRAFT) {
+      throw new PostNotEditableError();
+    }
+
+    await assertEligibleLiveAccounts(tx, ctx, parsed.socialAccountIds);
+    await assertOrgMedia(tx, ctx, parsed.mediaIds);
+
+    await tx.postTarget.deleteMany({
+      where: scopeByOrg(ctx, { postId: existing.id }),
+    });
+
+    if (parsed.socialAccountIds.length > 0) {
+      await tx.postTarget.createMany({
+        data: parsed.socialAccountIds.map((socialAccountId) => ({
+          organizationId: ctx.organizationId,
+          postId: existing.id,
+          socialAccountId,
+          status: PostTargetStatus.QUEUED,
+        })),
+      });
+    }
+
+    return tx.post.update({
+      where: { organizationId_id: { organizationId: ctx.organizationId, id: existing.id } },
+      data: {
+        title: parsed.title,
+        content: parsed.content,
+        status: PostStatus.DRAFT,
+        plannedFor: plannedForDate,
+        scheduledAt: null,
+        media: { set: parsed.mediaIds.map((id) => ({ id })) },
+      },
+      select: POST_SELECT,
+    });
+  });
+
+  return serializePostItem(updated);
+}
+
+/**
+ * Deletes an eligible draft post (`status: DRAFT`). Only Owners and Admins hold
+ * `post:manage`. Attached Media Library assets are preserved safely.
+ */
+export async function deleteDraftPost(
+  db: PrismaClient,
+  ctx: TenantContext,
+  postId: string,
+): Promise<void> {
+  if (!can(ctx.role, "post:manage")) {
+    throw new TenantForbiddenError("Only workspace Owners and Admins can delete drafts.");
+  }
+
+  await db.$transaction(async (tx) => {
+    const existing = assertTenantRecord(
+      await tx.post.findFirst({
+        where: scopeRecordByOrg(ctx, postId),
+        select: { id: true, status: true },
+      }),
+      "Post",
+    );
+
+    if (existing.status !== PostStatus.DRAFT) {
+      throw new PostNotEditableError("Only draft posts can be deleted.");
+    }
+
+    const deleted = await tx.post.deleteMany({
+      where: scopeRecordByOrg(ctx, postId),
+    });
+    assertAffectedCount(deleted, "Post");
+  });
+}

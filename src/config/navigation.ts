@@ -20,9 +20,9 @@ export type NavItem = {
 
 export const mainNav: NavItem[] = [
   { title: "Dashboard", href: "/dashboard", icon: LayoutDashboard, available: true },
-  { title: "Calendar", href: "/calendar", icon: CalendarDays, available: false },
-  { title: "Posts", href: "/posts", icon: FileText, available: false },
-  { title: "Media Library", href: "/media", icon: ImageIcon, available: false },
+  { title: "Calendar", href: "/calendar", icon: CalendarDays, available: true },
+  { title: "Posts", href: "/posts", icon: FileText, available: true },
+  { title: "Media Library", href: "/media", icon: ImageIcon, available: true },
   { title: "Social Accounts", href: "/accounts", icon: Link2, available: true },
   { title: "Analytics", href: "/analytics", icon: BarChart3, available: false },
 ];
