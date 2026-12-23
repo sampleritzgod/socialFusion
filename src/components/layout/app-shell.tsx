@@ -1,7 +1,10 @@
 import { connection } from "next/server";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
+import { isGoogleAuthConfigured } from "@/config/env";
 import { getOrgContext } from "@/lib/dal";
+import { getDb } from "@/lib/db";
+import { getUserAuthMethods } from "@/services/auth/google-account";
 
 /** Authenticated shell. Reads the session, so it must render inside <Suspense>. */
 export async function AppShell({ children }: { children: React.ReactNode }) {
@@ -9,6 +12,7 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
   // to request time so it is never prerendered or shared across visitors.
   await connection();
   const { user, memberships, active } = await getOrgContext();
+  const authMethods = await getUserAuthMethods(getDb(), user.id);
 
   const workspaces = memberships.map((m) => ({
     id: m.organization.id,
@@ -34,6 +38,7 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
           workspaces={workspaces}
           activeWorkspaceId={active?.organization.id ?? null}
           activeWorkspace={activeWorkspace}
+          authMethods={{ ...authMethods, googleConfigured: isGoogleAuthConfigured() }}
         />
         <main id="main" className="sf-ambient-canvas flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[1360px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{children}</div>

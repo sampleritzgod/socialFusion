@@ -17,9 +17,9 @@ export function SidebarFoundationFooter() {
             <span className="absolute inline-flex size-full animate-ping rounded-full bg-success/50" />
             <span className="relative inline-flex size-2 rounded-full bg-success" />
           </span>
-          Stage C · Demo accounts
+          Stage C · Meta OAuth
         </span>
-        <span>No live OAuth</span>
+        <span>Official APIs</span>
       </div>
     </div>
   );

@@ -52,14 +52,14 @@ const workflowStages = [
     id: "publishing",
     step: "04",
     label: "Publishing",
-    title: "Safe Publishing",
-    description: "Execute targets independently through DemoAdapter first before wiring official live APIs.",
+    title: "Authorized Publishing",
+    description: "Publish only through verified, encrypted OAuth connections using official platform APIs.",
     icon: Send,
-    status: "Demo first" as const,
+    status: "Planned" as const,
     capabilities: [
+      "Publishing scopes requested only when the publishing module ships",
       "Per-target status tracking with bounded transient retries",
-      "Simulated runs persist as DEMO_PUBLISHED — never PUBLISHED",
-      "No fake external post IDs, URLs, or silent live fallback",
+      "No scraping, fake external IDs, or unverified connection states",
     ],
   },
 ] as const;
@@ -152,7 +152,7 @@ export function WorkflowStageExplorer() {
             </div>
           </div>
 
-          <Badge variant={active.status === "Demo first" ? "warning" : "muted"}>
+          <Badge variant="muted">
             {active.status}
           </Badge>
         </div>
@@ -172,13 +172,13 @@ export function WorkflowStageExplorer() {
         </ul>
       </div>
 
-      {/* Demo Mode integrity callout */}
+      {/* Integration scope callout */}
       <div className="flex items-start gap-2.5 rounded-xl border border-primary/15 bg-accent/60 px-3.5 py-2.5 text-xs leading-relaxed text-foreground dark:border-[#5EBE97]/20 dark:bg-[#103227]/60">
         <Info className="mt-0.5 size-4 shrink-0 text-primary dark:text-[#5EBE97]" aria-hidden />
         <p>
-          <span className="font-semibold">Demo Mode transparency:</span> Simulated publishing runs will be
-          recorded as <span className="font-semibold">“Demo — not published”</span> and kept strictly
-          separate from real external publications.
+          <span className="font-semibold">Minimal OAuth permissions:</span> Facebook Pages and Instagram
+          Professional connections currently request read-only identity scopes only. Publishing scopes will
+          be requested only when scheduling and publishing are implemented.
         </p>
       </div>
     </div>

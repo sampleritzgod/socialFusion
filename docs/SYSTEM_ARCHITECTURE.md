@@ -1,27 +1,31 @@
 # SocialFusion — System Architecture
 
-**Status:** Aligned Draft v0.2 (21 Dec 2026) · **Style:** **modular monolith** (single Next.js 16 repository; no microservices).
+**Status:** Aligned Draft v0.3 (23 Dec 2026) · **Style:** **modular monolith** (single Next.js 16 repository; no microservices).
 
-This document separates what is **currently implemented on `main`** from **planned MVP components** and **conditional/deferred infrastructure**.
+This document separates what is **currently implemented** from **planned MVP components** and **conditional/deferred infrastructure**.
 
-## 1. Current Implemented Architecture (Phase 1b on `main`)
+## 1. Current Implemented Architecture (`feat/real-google-auth-meta-integrations`)
 ```mermaid
 flowchart LR
   U[Browser] -->|HTTP/HTTPS| N[Next.js 16 App Router<br/>UI, Server Actions, Route Handlers]
   N --> P[src/proxy.ts<br/>Optimistic cookie check + no-store]
-  N --> A[Auth.js v5<br/>Credentials + JWT cookie]
+  N --> A[Auth.js v5<br/>Credentials + Google OAuth + JWT]
+  N --> O[Meta OAuth Handlers<br/>/api/integrations/facebook, instagram]
   N --> D[DAL + RBAC<br/>src/lib/dal.ts, permissions.ts]
-  N --> S[Domain Services<br/>src/services/auth, workspace]
+  N --> S[Domain Services<br/>auth, workspace, social-accounts, integrations]
+  O --> E[AES-256-GCM Encryption<br/>src/lib/crypto/token-encryption.ts]
   S --> PR[Prisma 7 + @prisma/adapter-pg]
-  PR --> PG[(PostgreSQL 16<br/>Docker Compose local dev)]
+  PR --> PG[(PostgreSQL 16)]
 ```
 
-What actually exists today:
-- One Next.js 16 App Router application (`npm run dev` / `next start`).
-- Route Handlers: `GET /api/health` (liveness only), `GET|POST /api/auth/[...nextauth]`.
-- Server Actions: auth (`loginAction`, `registerAction`, `logoutAction`) and workspace (`createWorkspaceAction`, `switchWorkspaceAction`).
-- PostgreSQL 16 via Docker Compose + Prisma 7 (`prisma.config.ts` loads `.env` locally via `process.loadEnvFile`).
-- **Not implemented yet:** separate worker process, Redis/BullMQ queue, Cloudinary uploads, REST `/api/v1/*` handlers, social OAuth callbacks, `DemoAdapter`, composer/approval/scheduling services.
+Two completely separate auth/integration boundaries:
+- **Application authentication (Auth.js v5 JWT):** Email/password Credentials (`bcryptjs` cost 12) + Google OAuth (`next-auth/providers/google`), both resolving strictly to persistent PostgreSQL `User.id` via `AuthAccount`. Automatic email-based linking is disabled; authenticated users explicitly link Google via a short-lived HMAC-signed `HttpOnly` cookie.
+- **Workspace social account integrations (official Meta OAuth — NOT Auth.js):**
+  - Facebook Pages: `https://www.facebook.com/{version}/dialog/oauth` (`pages_show_list`, `pages_read_engagement`, PKCE S256) → long-lived user token → `/me/accounts` → explicit encrypted Page selection → `GET /{version}/{pageId}` verification.
+  - Instagram Professional (Business/Creator): `https://www.instagram.com/oauth/authorize` (`instagram_business_basic`) → `api.instagram.com/oauth/access_token` → 60-day `graph.instagram.com/access_token` → `graph.instagram.com/{version}/me` verification (personal accounts rejected).
+  - Pinned Graph API version centralized via `META_GRAPH_API_VERSION` (default `v25.0`).
+  - Access tokens are encrypted with AES-256-GCM (`TOKEN_ENCRYPTION_KEY`, unique 12-byte IV, 16-byte tag, `organizationId:platform` AAD) and never returned to client components.
+- **Not implemented yet:** publishing scopes/adapters, post composer, media uploads, approval workflow, scheduling engine, calendar, analytics sync, Redis/BullMQ, Cloudinary.
 
 ## 2. Planned Target MVP Architecture (Not Yet Implemented)
 ```mermaid

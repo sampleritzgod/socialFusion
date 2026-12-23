@@ -4,9 +4,9 @@ import { Link2 } from "lucide-react";
 import { StatCard } from "@/components/shared/stat-card";
 import { getOrgContext } from "@/lib/dal";
 import { getDb } from "@/lib/db";
-import { countActiveSocialAccountsByMode } from "@/services/social-accounts/social-account-service";
+import { countConnectedSocialAccounts } from "@/services/social-accounts/social-account-service";
 
-/** Reads verified workspace-scoped active account counts; render inside <Suspense>. */
+/** Reads verified workspace-scoped live connected account counts; render inside <Suspense>. */
 export async function ConnectedAccountsStat() {
   await connection();
   const { active } = await getOrgContext();
@@ -19,26 +19,28 @@ export async function ConnectedAccountsStat() {
         icon={Link2}
         tone="teal"
         statusLabel="No workspace"
-        hint="Create or select a workspace to add demo accounts"
+        hint="Create or select a workspace to connect social accounts"
         className="sf-enter sf-delay-1"
       />
     );
   }
 
-  const counts = await countActiveSocialAccountsByMode(getDb(), {
+  const counts = await countConnectedSocialAccounts(getDb(), {
     organizationId: active.organization.id,
     role: active.role,
   });
 
   const statusLabel =
-    counts.live > 0 ? "Live + Demo" : counts.demo > 0 ? "Demo only" : "None yet";
+    counts.reauthRequired > 0
+      ? `${counts.reauthRequired} reconnect`
+      : counts.connected > 0
+        ? "Verified"
+        : "None connected";
 
   const hint =
-    counts.live > 0
-      ? `${counts.live} live · ${counts.demo} simulated demo`
-      : counts.demo > 0
-        ? `${counts.demo} simulated demo · No live OAuth connected`
-        : "No accounts yet · Add simulated demo accounts";
+    counts.connected > 0
+      ? `${counts.connected} verified Facebook/Instagram account${counts.connected === 1 ? "" : "s"}`
+      : "Connect Facebook Pages or Instagram Professional accounts";
 
   return (
     <Link
@@ -47,7 +49,7 @@ export async function ConnectedAccountsStat() {
     >
       <StatCard
         title="Connected Accounts"
-        value={counts.total}
+        value={counts.connected}
         icon={Link2}
         tone="teal"
         statusLabel={statusLabel}

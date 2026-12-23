@@ -4,10 +4,14 @@ import AccountsLoading from "./loading";
 
 export const metadata = { title: "Social Accounts" };
 
-export default function AccountsPage() {
+export default function AccountsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string; connected?: string; fb_select?: string }>;
+}) {
   return (
     <Suspense fallback={<AccountsLoading />}>
-      <AccountsView />
+      <AccountsView searchParams={searchParams} />
     </Suspense>
   );
 }

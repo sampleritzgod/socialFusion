@@ -1,6 +1,6 @@
 import { ThemeToggle } from "@/components/shared/theme-toggle";
 import { Badge } from "@/components/ui/badge";
-import { UserMenu } from "@/features/auth/user-menu";
+import { UserMenu, type UserAuthMethods } from "@/features/auth/user-menu";
 import { WorkspaceSwitcher, type WorkspaceOption } from "@/features/workspace/workspace-switcher";
 import { MobileNav } from "./mobile-nav";
 import type { ActiveWorkspaceSummary } from "./sidebar";
@@ -10,11 +10,13 @@ export function Topbar({
   workspaces,
   activeWorkspaceId,
   activeWorkspace,
+  authMethods,
 }: {
   user: { name: string | null; email: string };
   workspaces: WorkspaceOption[];
   activeWorkspaceId: string | null;
   activeWorkspace?: ActiveWorkspaceSummary | null;
+  authMethods?: UserAuthMethods;
 }) {
   const workspaceCountLabel = activeWorkspace
     ? activeWorkspace.count === 1
@@ -53,7 +55,7 @@ export function Topbar({
       <div className="ml-auto flex items-center gap-2.5">
         <ThemeToggle />
         <span className="hidden h-5 w-px bg-border sm:block" aria-hidden />
-        <UserMenu name={user.name} email={user.email} />
+        <UserMenu name={user.name} email={user.email} authMethods={authMethods} />
       </div>
     </header>
   );

@@ -55,6 +55,8 @@ export async function cleanTestDb(db: PrismaClient): Promise<void> {
   await db.media.deleteMany();
   await db.post.deleteMany();
   await db.socialAccount.deleteMany();
+  await db.oAuthState.deleteMany();
+  await db.authAccount.deleteMany();
   await db.organizationMember.deleteMany();
   await db.organization.deleteMany();
   await db.user.deleteMany();

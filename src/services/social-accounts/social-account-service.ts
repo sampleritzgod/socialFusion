@@ -1,7 +1,7 @@
 import "server-only";
 import { ConnectionMode, SocialAccountStatus } from "@/generated/prisma/enums";
 import type { Platform, Prisma, PrismaClient } from "@/generated/prisma/client";
-import { isDemoModeAllowed } from "@/config/env";
+import { decryptToken, encryptToken } from "@/lib/crypto/token-encryption";
 import { can } from "@/lib/permissions";
 import {
   assertAffectedCount,
@@ -12,45 +12,47 @@ import {
   TenantForbiddenError,
   type TenantContext,
 } from "@/lib/tenant";
-import { slugify } from "@/services/workspace/slug";
+import { MetaTokenInvalidError, verifyFacebookPageAccess } from "@/services/integrations/facebook-oauth";
+import {
+  refreshInstagramLongLivedToken,
+  verifyInstagramProfessionalProfile,
+} from "@/services/integrations/instagram-oauth";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
-export class DemoModeDisabledError extends Error {
-  constructor() {
-    super("Demo Mode is disabled in this environment.");
-    this.name = "DemoModeDisabledError";
-  }
-}
-
 export class DuplicateSocialAccountError extends Error {
   constructor() {
-    super("A demo account with this platform and handle already exists in this workspace.");
+    super("This social account is already connected to this workspace.");
     this.name = "DuplicateSocialAccountError";
   }
 }
 
-export class SocialAccountInUseError extends Error {
+export class UnsupportedIntegrationPlatformError extends Error {
   constructor() {
-    super(
-      "This account is referenced by existing posts or analytics records and cannot be deleted. Deactivate it instead.",
-    );
-    this.name = "SocialAccountInUseError";
+    super("Live verification is currently supported only for Facebook Pages and Instagram Professional accounts.");
+    this.name = "UnsupportedIntegrationPlatformError";
   }
 }
 
 /**
- * Safe projection that excludes OAuth token columns and internal uniqueness keys
- * (`platformAccountId`) from every service return value.
+ * Safe projection that NEVER selects `accessTokenEnc`, `refreshTokenEnc`, or
+ * `encryptionKeyVersion`. Provider account IDs and verification metadata are
+ * safe to show inside the authorized workspace.
  */
 export const SOCIAL_ACCOUNT_SELECT = {
   id: true,
   organizationId: true,
   platform: true,
   mode: true,
+  platformAccountId: true,
   displayName: true,
   handle: true,
+  avatarUrl: true,
+  accountType: true,
   status: true,
+  scopes: true,
+  tokenExpiresAt: true,
+  lastVerifiedAt: true,
   lastError: true,
   createdAt: true,
   updatedAt: true,
@@ -66,33 +68,24 @@ export type SocialAccountSummary = Prisma.SocialAccountGetPayload<{
   select: typeof SOCIAL_ACCOUNT_SELECT;
 }>;
 
+export function buildTokenAad(organizationId: string, platform: Platform): string {
+  return `${organizationId}:${platform}`;
+}
+
 /**
- * Builds an internal DB-only uniqueness key for demo accounts so the existing
- * `@@unique([organizationId, platform, platformAccountId])` constraint prevents
- * duplicate demo entries without inventing external provider account IDs.
+ * Lists only genuine `LIVE` connected accounts for the verified workspace.
+ * Historical `DEMO` records (if any exist in the database) are preserved without
+ * deletion and are never displayed as genuine connected accounts.
  */
-export function buildDemoAccountKey(displayName: string, handle: string | null): string {
-  if (handle) {
-    return `demo:handle:${handle.trim().replace(/^@+/, "").toLowerCase()}`;
-  }
-  return `demo:name:${slugify(displayName)}`;
-}
-
-function isPrismaCode(error: unknown, code: string): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: unknown }).code === code
-  );
-}
-
-export async function listSocialAccounts(db: Db, ctx: TenantContext): Promise<SocialAccountSummary[]> {
+export async function listConnectedSocialAccounts(
+  db: Db,
+  ctx: TenantContext,
+): Promise<SocialAccountSummary[]> {
   if (!can(ctx.role, "read")) {
     throw new TenantForbiddenError();
   }
   return db.socialAccount.findMany({
-    where: scopeByOrg(ctx),
+    where: scopeByOrg(ctx, { mode: ConnectionMode.LIVE }),
     select: SOCIAL_ACCOUNT_SELECT,
     orderBy: [{ status: "asc" }, { createdAt: "desc" }],
   });
@@ -113,163 +106,306 @@ export async function getSocialAccountById(
   return assertTenantRecord(record, "Social account");
 }
 
-export async function countActiveSocialAccountsByMode(
+export async function countConnectedSocialAccounts(
   db: Db,
   ctx: Pick<TenantContext, "organizationId" | "role">,
-): Promise<{ demo: number; live: number; total: number }> {
+): Promise<{ connected: number; reauthRequired: number; disconnected: number }> {
   if (!can(ctx.role, "read")) {
     throw new TenantForbiddenError();
   }
-  const [demo, live] = await Promise.all([
+  const [connected, reauthRequired, disconnected] = await Promise.all([
     db.socialAccount.count({
-      where: scopeByOrg(ctx, { status: SocialAccountStatus.ACTIVE, mode: ConnectionMode.DEMO }),
+      where: scopeByOrg(ctx, {
+        mode: ConnectionMode.LIVE,
+        status: SocialAccountStatus.ACTIVE,
+        lastVerifiedAt: { not: null },
+      }),
     }),
     db.socialAccount.count({
-      where: scopeByOrg(ctx, { status: SocialAccountStatus.ACTIVE, mode: ConnectionMode.LIVE }),
+      where: scopeByOrg(ctx, {
+        mode: ConnectionMode.LIVE,
+        status: SocialAccountStatus.REAUTH_REQUIRED,
+      }),
+    }),
+    db.socialAccount.count({
+      where: scopeByOrg(ctx, {
+        mode: ConnectionMode.LIVE,
+        status: { in: [SocialAccountStatus.REVOKED, SocialAccountStatus.DISABLED] },
+      }),
     }),
   ]);
-  return { demo, live, total: demo + live };
+  return { connected, reauthRequired, disconnected };
 }
 
-export async function createDemoSocialAccount(
+/**
+ * Persists a provider-verified live social account with AES-256-GCM encrypted
+ * credentials bound to `(organizationId, platform)` AAD.
+ */
+export async function persistVerifiedLiveSocialAccount(
   db: Db,
   ctx: TenantContext,
-  input: { platform: Platform; displayName: string; handle: string | null },
-  options?: { demoModeAllowed?: boolean },
+  input: {
+    platform: "FACEBOOK" | "INSTAGRAM";
+    platformAccountId: string;
+    displayName: string;
+    handle: string | null;
+    avatarUrl: string | null;
+    accountType: string;
+    scopes: string[];
+    accessToken: string;
+    refreshToken?: string | null;
+    tokenExpiresAt: Date | null;
+  },
+  options: { intent: "connect" | "reconnect" } = { intent: "connect" },
 ): Promise<SocialAccountSummary> {
   if (!can(ctx.role, "account:manage")) {
     throw new TenantForbiddenError("You do not have permission to manage social accounts.");
-  }
-  const allowed = options?.demoModeAllowed ?? isDemoModeAllowed();
-  if (!allowed) {
-    throw new DemoModeDisabledError();
   }
   await assertOrgMember(db, ctx.organizationId, ctx.userId);
 
-  try {
-    return await db.socialAccount.create({
-      data: {
+  const aad = buildTokenAad(ctx.organizationId, input.platform);
+  const encryptedAccess = encryptToken(input.accessToken, aad);
+  const encryptedRefresh = input.refreshToken ? encryptToken(input.refreshToken, aad) : null;
+  const now = new Date();
+
+  const existing = await db.socialAccount.findUnique({
+    where: {
+      organizationId_platform_platformAccountId: {
         organizationId: ctx.organizationId,
         platform: input.platform,
-        mode: ConnectionMode.DEMO,
-        status: SocialAccountStatus.ACTIVE,
-        platformAccountId: buildDemoAccountKey(input.displayName, input.handle),
-        displayName: input.displayName,
-        handle: input.handle,
-        scopes: [],
-        connectedById: ctx.userId,
-        accessTokenEnc: null,
-        refreshTokenEnc: null,
-        tokenExpiresAt: null,
-        encryptionKeyVersion: null,
+        platformAccountId: input.platformAccountId,
       },
-      select: SOCIAL_ACCOUNT_SELECT,
-    });
-  } catch (error) {
-    if (isPrismaCode(error, "P2002")) {
+    },
+    select: { id: true, mode: true, status: true },
+  });
+
+  if (existing && existing.mode === ConnectionMode.LIVE) {
+    if (existing.status === SocialAccountStatus.ACTIVE && options.intent === "connect") {
       throw new DuplicateSocialAccountError();
     }
-    throw error;
-  }
-}
 
-export async function updateSocialAccount(
-  db: Db,
-  ctx: TenantContext,
-  input: { accountId: string; displayName: string; handle: string | null },
-): Promise<SocialAccountSummary> {
-  if (!can(ctx.role, "account:manage")) {
-    throw new TenantForbiddenError("You do not have permission to manage social accounts.");
-  }
-  const existing = assertTenantRecord(
-    await db.socialAccount.findFirst({
-      where: scopeRecordByOrg(ctx, input.accountId),
-      select: { id: true, mode: true },
-    }),
-    "Social account",
-  );
-
-  try {
-    const result = await db.socialAccount.updateMany({
+    const updated = await db.socialAccount.updateMany({
       where: scopeRecordByOrg(ctx, existing.id),
       data: {
         displayName: input.displayName,
         handle: input.handle,
-        ...(existing.mode === ConnectionMode.DEMO
-          ? { platformAccountId: buildDemoAccountKey(input.displayName, input.handle) }
-          : {}),
+        avatarUrl: input.avatarUrl,
+        accountType: input.accountType,
+        status: SocialAccountStatus.ACTIVE,
+        scopes: input.scopes,
+        connectedById: ctx.userId,
+        accessTokenEnc: encryptedAccess.ciphertext,
+        refreshTokenEnc: encryptedRefresh?.ciphertext ?? null,
+        encryptionKeyVersion: encryptedAccess.keyVersion,
+        tokenExpiresAt: input.tokenExpiresAt,
+        lastVerifiedAt: now,
+        lastError: null,
       },
     });
-    assertAffectedCount(result, "Social account");
-  } catch (error) {
-    if (isPrismaCode(error, "P2002")) {
-      throw new DuplicateSocialAccountError();
-    }
-    throw error;
+    assertAffectedCount(updated, "Social account");
+    return getSocialAccountById(db, ctx, existing.id);
   }
 
-  return getSocialAccountById(db, ctx, existing.id);
-}
-
-export async function setSocialAccountStatus(
-  db: Db,
-  ctx: TenantContext,
-  input: { accountId: string; status: "ACTIVE" | "DISABLED" },
-): Promise<SocialAccountSummary> {
-  if (!can(ctx.role, "account:manage")) {
-    throw new TenantForbiddenError("You do not have permission to manage social accounts.");
-  }
-  const result = await db.socialAccount.updateMany({
-    where: scopeRecordByOrg(ctx, input.accountId),
+  return db.socialAccount.create({
     data: {
-      status: input.status === "ACTIVE" ? SocialAccountStatus.ACTIVE : SocialAccountStatus.DISABLED,
+      organizationId: ctx.organizationId,
+      platform: input.platform,
+      mode: ConnectionMode.LIVE,
+      platformAccountId: input.platformAccountId,
+      displayName: input.displayName,
+      handle: input.handle,
+      avatarUrl: input.avatarUrl,
+      accountType: input.accountType,
+      status: SocialAccountStatus.ACTIVE,
+      scopes: input.scopes,
+      connectedById: ctx.userId,
+      accessTokenEnc: encryptedAccess.ciphertext,
+      refreshTokenEnc: encryptedRefresh?.ciphertext ?? null,
+      encryptionKeyVersion: encryptedAccess.keyVersion,
+      tokenExpiresAt: input.tokenExpiresAt,
+      lastVerifiedAt: now,
+      lastError: null,
     },
+    select: SOCIAL_ACCOUNT_SELECT,
   });
-  assertAffectedCount(result, "Social account");
-  return getSocialAccountById(db, ctx, input.accountId);
 }
 
-export async function deleteSocialAccount(
+type ConnectionVerifiers = {
+  verifyFacebookPage?: typeof verifyFacebookPageAccess;
+  verifyInstagramProfile?: typeof verifyInstagramProfessionalProfile;
+  refreshInstagramToken?: typeof refreshInstagramLongLivedToken;
+};
+
+/**
+ * Re-verifies an existing connected Facebook Page or Instagram Professional
+ * account against Meta's official API. Marks revoked/expired credentials as
+ * `REAUTH_REQUIRED` and clears the invalid token.
+ */
+export async function verifySocialAccountConnection(
   db: Db,
   ctx: TenantContext,
   accountId: string,
-): Promise<void> {
+  verifiers: ConnectionVerifiers = {},
+): Promise<SocialAccountSummary> {
   if (!can(ctx.role, "account:manage")) {
     throw new TenantForbiddenError("You do not have permission to manage social accounts.");
   }
 
-  // Verify ownership first so foreign account IDs always yield TenantNotFoundError
-  // without leaking whether the record is referenced by posts or analytics.
-  const existing = assertTenantRecord(
+  const record = assertTenantRecord(
     await db.socialAccount.findFirst({
-      where: scopeRecordByOrg(ctx, accountId),
-      select: { id: true },
+      where: scopeByOrg(ctx, { id: accountId, mode: ConnectionMode.LIVE }),
+      select: {
+        id: true,
+        organizationId: true,
+        platform: true,
+        platformAccountId: true,
+        accessTokenEnc: true,
+        tokenExpiresAt: true,
+        createdAt: true,
+      },
     }),
     "Social account",
   );
 
-  const [targetCount, analyticsCount] = await Promise.all([
-    db.postTarget.count({
-      where: { organizationId: ctx.organizationId, socialAccountId: existing.id },
-    }),
-    db.analyticsSnapshot.count({
-      where: { organizationId: ctx.organizationId, socialAccountId: existing.id },
-    }),
-  ]);
+  if (record.platform !== "FACEBOOK" && record.platform !== "INSTAGRAM") {
+    throw new UnsupportedIntegrationPlatformError();
+  }
 
-  if (targetCount > 0 || analyticsCount > 0) {
-    throw new SocialAccountInUseError();
+  if (!record.accessTokenEnc) {
+    await db.socialAccount.updateMany({
+      where: scopeRecordByOrg(ctx, record.id),
+      data: {
+        status: SocialAccountStatus.REAUTH_REQUIRED,
+        lastError: "Authorization token is missing. Please reconnect this account.",
+      },
+    });
+    return getSocialAccountById(db, ctx, record.id);
+  }
+
+  const aad = buildTokenAad(record.organizationId, record.platform);
+  let accessToken: string;
+  try {
+    accessToken = decryptToken(record.accessTokenEnc, aad);
+  } catch {
+    await db.socialAccount.updateMany({
+      where: scopeRecordByOrg(ctx, record.id),
+      data: {
+        status: SocialAccountStatus.REAUTH_REQUIRED,
+        accessTokenEnc: null,
+        encryptionKeyVersion: null,
+        lastError: "Stored credentials could not be decrypted. Please reconnect.",
+      },
+    });
+    return getSocialAccountById(db, ctx, record.id);
   }
 
   try {
-    const result = await db.socialAccount.deleteMany({
-      where: scopeRecordByOrg(ctx, existing.id),
-    });
-    assertAffectedCount(result, "Social account");
+    if (record.platform === "FACEBOOK") {
+      const verifyFn = verifiers.verifyFacebookPage ?? verifyFacebookPageAccess;
+      const verified = await verifyFn(record.platformAccountId, accessToken);
+      await db.socialAccount.updateMany({
+        where: scopeRecordByOrg(ctx, record.id),
+        data: {
+          displayName: verified.name,
+          handle: verified.username,
+          avatarUrl: verified.avatarUrl,
+          accountType: verified.category ?? "PAGE",
+          status: SocialAccountStatus.ACTIVE,
+          lastVerifiedAt: new Date(),
+          lastError: null,
+        },
+      });
+    } else {
+      const verifyFn = verifiers.verifyInstagramProfile ?? verifyInstagramProfessionalProfile;
+      const refreshFn = verifiers.refreshInstagramToken ?? refreshInstagramLongLivedToken;
+      let nextTokenEnc: string | undefined;
+      let nextKeyVersion: number | undefined;
+      let nextExpiresAt = record.tokenExpiresAt;
+
+      // Refresh Instagram long-lived token if within 14 days of expiry and >= 24h old.
+      const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
+      const oneDayMs = 24 * 60 * 60 * 1000;
+      if (
+        record.tokenExpiresAt &&
+        record.tokenExpiresAt.getTime() - Date.now() < fourteenDaysMs &&
+        Date.now() - record.createdAt.getTime() >= oneDayMs
+      ) {
+        try {
+          const refreshed = await refreshFn(accessToken);
+          accessToken = refreshed.accessToken;
+          nextExpiresAt = refreshed.expiresAt;
+          const encrypted = encryptToken(accessToken, aad);
+          nextTokenEnc = encrypted.ciphertext;
+          nextKeyVersion = encrypted.keyVersion;
+        } catch (refreshErr) {
+          if (refreshErr instanceof MetaTokenInvalidError) {
+            throw refreshErr;
+          }
+          // Non-fatal refresh failure; still proceed with verification call below.
+        }
+      }
+
+      const verified = await verifyFn(accessToken);
+      await db.socialAccount.updateMany({
+        where: scopeRecordByOrg(ctx, record.id),
+        data: {
+          displayName: verified.displayName,
+          handle: verified.username,
+          avatarUrl: verified.avatarUrl,
+          accountType: verified.accountType,
+          status: SocialAccountStatus.ACTIVE,
+          lastVerifiedAt: new Date(),
+          lastError: null,
+          ...(nextTokenEnc ? { accessTokenEnc: nextTokenEnc, encryptionKeyVersion: nextKeyVersion } : {}),
+          ...(nextExpiresAt ? { tokenExpiresAt: nextExpiresAt } : {}),
+        },
+      });
+    }
   } catch (error) {
-    if (isPrismaCode(error, "P2003")) {
-      throw new SocialAccountInUseError();
+    if (error instanceof MetaTokenInvalidError) {
+      await db.socialAccount.updateMany({
+        where: scopeRecordByOrg(ctx, record.id),
+        data: {
+          status: SocialAccountStatus.REAUTH_REQUIRED,
+          accessTokenEnc: null,
+          refreshTokenEnc: null,
+          encryptionKeyVersion: null,
+          tokenExpiresAt: null,
+          lastError: error.message,
+        },
+      });
+      return getSocialAccountById(db, ctx, record.id);
     }
     throw error;
   }
+
+  return getSocialAccountById(db, ctx, record.id);
+}
+
+/**
+ * Securely disconnects a workspace social account by revoking stored credentials
+ * without deleting historical posts, targets, analytics, or organization data.
+ */
+export async function disconnectSocialAccount(
+  db: Db,
+  ctx: TenantContext,
+  accountId: string,
+): Promise<SocialAccountSummary> {
+  if (!can(ctx.role, "account:manage")) {
+    throw new TenantForbiddenError("You do not have permission to manage social accounts.");
+  }
+
+  const result = await db.socialAccount.updateMany({
+    where: scopeByOrg(ctx, { id: accountId, mode: ConnectionMode.LIVE }),
+    data: {
+      status: SocialAccountStatus.REVOKED,
+      accessTokenEnc: null,
+      refreshTokenEnc: null,
+      tokenExpiresAt: null,
+      encryptionKeyVersion: null,
+      lastError: null,
+    },
+  });
+  assertAffectedCount(result, "Social account");
+  return getSocialAccountById(db, ctx, accountId);
 }

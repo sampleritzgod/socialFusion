@@ -1,43 +1,46 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { randomBytes } from "node:crypto";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@/generated/prisma/client";
-import { cleanTestDb, getTestDb } from "./helpers/test-db";
+import { decryptToken } from "@/lib/crypto/token-encryption";
+import { TenantForbiddenError, TenantNotFoundError } from "@/lib/tenant";
+import { MetaTokenInvalidError } from "@/services/integrations/facebook-oauth";
 import {
-  countActiveSocialAccountsByMode,
-  createDemoSocialAccount,
-  deleteSocialAccount,
-  DemoModeDisabledError,
+  buildTokenAad,
+  countConnectedSocialAccounts,
+  disconnectSocialAccount,
   DuplicateSocialAccountError,
   getSocialAccountById,
-  listSocialAccounts,
-  setSocialAccountStatus,
-  SocialAccountInUseError,
-  updateSocialAccount,
+  listConnectedSocialAccounts,
+  persistVerifiedLiveSocialAccount,
+  verifySocialAccountConnection,
 } from "@/services/social-accounts/social-account-service";
-import { TenantForbiddenError, TenantNotFoundError } from "@/lib/tenant";
+import { cleanTestDb, getTestDb } from "./helpers/test-db";
 
 let testDb: PrismaClient;
+const VALID_KEY = randomBytes(32).toString("base64");
+const savedKey = process.env.TOKEN_ENCRYPTION_KEY;
 
 async function seedWorkspaces() {
   const ownerA = await testDb.user.create({
-    data: { email: "owner-a@stagec.test", name: "Owner A", passwordHash: "unused" },
+    data: { email: "owner-a@live.test", name: "Owner A", passwordHash: "unused" },
   });
   const adminA = await testDb.user.create({
-    data: { email: "admin-a@stagec.test", name: "Admin A", passwordHash: "unused" },
+    data: { email: "admin-a@live.test", name: "Admin A", passwordHash: "unused" },
   });
   const editorA = await testDb.user.create({
-    data: { email: "editor-a@stagec.test", name: "Editor A", passwordHash: "unused" },
+    data: { email: "editor-a@live.test", name: "Editor A", passwordHash: "unused" },
   });
   const viewerA = await testDb.user.create({
-    data: { email: "viewer-a@stagec.test", name: "Viewer A", passwordHash: "unused" },
+    data: { email: "viewer-a@live.test", name: "Viewer A", passwordHash: "unused" },
   });
   const ownerB = await testDb.user.create({
-    data: { email: "owner-b@stagec.test", name: "Owner B", passwordHash: "unused" },
+    data: { email: "owner-b@live.test", name: "Owner B", passwordHash: "unused" },
   });
 
   const orgA = await testDb.organization.create({
     data: {
       name: "Workspace A",
-      slug: "workspace-a-stagec",
+      slug: "workspace-a-live",
       members: {
         create: [
           { userId: ownerA.id, role: "OWNER" },
@@ -52,7 +55,7 @@ async function seedWorkspaces() {
   const orgB = await testDb.organization.create({
     data: {
       name: "Workspace B",
-      slug: "workspace-b-stagec",
+      slug: "workspace-b-live",
       members: {
         create: [{ userId: ownerB.id, role: "OWNER" }],
       },
@@ -76,6 +79,12 @@ beforeAll(() => {
 
 beforeEach(async () => {
   await cleanTestDb(testDb);
+  process.env.TOKEN_ENCRYPTION_KEY = VALID_KEY;
+});
+
+afterEach(() => {
+  if (savedKey === undefined) delete process.env.TOKEN_ENCRYPTION_KEY;
+  else process.env.TOKEN_ENCRYPTION_KEY = savedKey;
 });
 
 afterAll(async () => {
@@ -83,222 +92,128 @@ afterAll(async () => {
   await testDb.$disconnect();
 });
 
-describe("social account service PostgreSQL integration (socialfusion_test)", () => {
-  it("creates DEMO accounts for OWNER and ADMIN, stores no tokens, and omits sensitive columns", async () => {
-    const { ownerA, adminA, orgA } = await seedWorkspaces();
+describe("live social account service PostgreSQL integration (socialfusion_test)", () => {
+  it("persists encrypted tokens, never returns token columns, and hides historical DEMO rows", async () => {
+    const { ownerA, orgA } = await seedWorkspaces();
 
-    const ig = await createDemoSocialAccount(
-      testDb,
-      ownerA,
-      { platform: "INSTAGRAM", displayName: "Acme Studio", handle: "acmestudio" },
-      { demoModeAllowed: true },
+    // Seed a historical DEMO record that must remain preserved in DB but excluded from LIVE views.
+    await testDb.socialAccount.create({
+      data: {
+        organizationId: orgA.id,
+        platform: "INSTAGRAM",
+        mode: "DEMO",
+        platformAccountId: "demo:handle:old_demo",
+        displayName: "Legacy Demo IG",
+        handle: "old_demo",
+        status: "ACTIVE",
+      },
+    });
+
+    const fb = await persistVerifiedLiveSocialAccount(testDb, ownerA, {
+      platform: "FACEBOOK",
+      platformAccountId: "100200300",
+      displayName: "Acme Official Page",
+      handle: "acmeofficial",
+      avatarUrl: null,
+      accountType: "Design Studio",
+      scopes: ["pages_show_list", "pages_read_engagement"],
+      accessToken: "EAAG_real_page_token_secret",
+      tokenExpiresAt: null,
+    });
+
+    expect(fb.mode).toBe("LIVE");
+    expect(fb.status).toBe("ACTIVE");
+    expect(fb.lastVerifiedAt).toBeInstanceOf(Date);
+    expect("accessTokenEnc" in fb).toBe(false);
+    expect("refreshTokenEnc" in fb).toBe(false);
+    expect("encryptionKeyVersion" in fb).toBe(false);
+
+    // Raw DB stores ciphertext only, decryptable with matching AAD
+    const raw = await testDb.socialAccount.findUniqueOrThrow({ where: { id: fb.id } });
+    expect(raw.accessTokenEnc).toMatch(/^v1:/);
+    expect(raw.accessTokenEnc).not.toContain("EAAG_real_page_token_secret");
+    expect(decryptToken(raw.accessTokenEnc!, buildTokenAad(orgA.id, "FACEBOOK"))).toBe(
+      "EAAG_real_page_token_secret",
     );
-    const yt = await createDemoSocialAccount(
-      testDb,
-      adminA,
-      { platform: "YOUTUBE", displayName: "Acme Channel", handle: null },
-      { demoModeAllowed: true },
-    );
 
-    expect(ig.organizationId).toBe(orgA.id);
-    expect(ig.mode).toBe("DEMO");
-    expect(ig.status).toBe("ACTIVE");
-    expect("accessTokenEnc" in ig).toBe(false);
-    expect("refreshTokenEnc" in ig).toBe(false);
-    expect("platformAccountId" in ig).toBe(false);
-    expect(yt.platform).toBe("YOUTUBE");
-    expect(yt.handle).toBeNull();
-
-    const raw = await testDb.socialAccount.findUniqueOrThrow({ where: { id: ig.id } });
-    expect(raw.accessTokenEnc).toBeNull();
-    expect(raw.refreshTokenEnc).toBeNull();
-    expect(raw.tokenExpiresAt).toBeNull();
-    expect(raw.encryptionKeyVersion).toBeNull();
-    expect(raw.scopes).toEqual([]);
-    expect(raw.platformAccountId).toBe("demo:handle:acmestudio");
-
-    const counts = await countActiveSocialAccountsByMode(testDb, ownerA);
-    expect(counts).toEqual({ demo: 2, live: 0, total: 2 });
+    // Only LIVE account appears in connected list & count; legacy DEMO row remains in DB
+    const list = await listConnectedSocialAccounts(testDb, ownerA);
+    expect(list).toHaveLength(1);
+    expect(list[0].id).toBe(fb.id);
+    expect(await countConnectedSocialAccounts(testDb, ownerA)).toEqual({
+      connected: 1,
+      reauthRequired: 0,
+      disconnected: 0,
+    });
+    expect(
+      await testDb.socialAccount.count({ where: { organizationId: orgA.id, mode: "DEMO" } }),
+    ).toBe(1);
   });
 
-  it("rejects creation when Demo Mode is disabled", async () => {
-    const { ownerA } = await seedWorkspaces();
+  it("blocks duplicate active connections, enforces RBAC and tenant isolation, and disconnects safely", async () => {
+    const { ownerA, editorA, viewerA, ownerB } = await seedWorkspaces();
+
+    const ig = await persistVerifiedLiveSocialAccount(testDb, ownerA, {
+      platform: "INSTAGRAM",
+      platformAccountId: "17841499999",
+      displayName: "Acme IG",
+      handle: "acme.ig",
+      avatarUrl: null,
+      accountType: "BUSINESS",
+      scopes: ["instagram_business_basic"],
+      accessToken: "IGQ_initial_token",
+      tokenExpiresAt: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000),
+    });
 
     await expect(
-      createDemoSocialAccount(
-        testDb,
-        ownerA,
-        { platform: "X", displayName: "Acme X", handle: "acmex" },
-        { demoModeAllowed: false },
-      ),
-    ).rejects.toBeInstanceOf(DemoModeDisabledError);
-
-    expect(await listSocialAccounts(testDb, ownerA)).toHaveLength(0);
-  });
-
-  it("rejects duplicate platform+handle in the same workspace but allows it in another workspace", async () => {
-    const { ownerA, ownerB } = await seedWorkspaces();
-
-    await createDemoSocialAccount(
-      testDb,
-      ownerA,
-      { platform: "INSTAGRAM", displayName: "Acme Studio", handle: "acmestudio" },
-      { demoModeAllowed: true },
-    );
-
-    await expect(
-      createDemoSocialAccount(
-        testDb,
-        ownerA,
-        { platform: "INSTAGRAM", displayName: "Duplicate Acme", handle: "ACMEStudio" },
-        { demoModeAllowed: true },
-      ),
+      persistVerifiedLiveSocialAccount(testDb, ownerA, {
+        platform: "INSTAGRAM",
+        platformAccountId: "17841499999",
+        displayName: "Acme IG Dup",
+        handle: "acme.ig",
+        avatarUrl: null,
+        accountType: "BUSINESS",
+        scopes: ["instagram_business_basic"],
+        accessToken: "IGQ_dup_token",
+        tokenExpiresAt: null,
+      }),
     ).rejects.toBeInstanceOf(DuplicateSocialAccountError);
 
-    const orgBAccount = await createDemoSocialAccount(
-      testDb,
-      ownerB,
-      { platform: "INSTAGRAM", displayName: "Acme Studio", handle: "acmestudio" },
-      { demoModeAllowed: true },
-    );
-    expect(orgBAccount.organizationId).toBe(ownerB.organizationId);
-  });
-
-  it("enforces RBAC: EDITOR and VIEWER can read but cannot create, edit, deactivate, or delete", async () => {
-    const { ownerA, editorA, viewerA } = await seedWorkspaces();
-
-    const account = await createDemoSocialAccount(
-      testDb,
-      ownerA,
-      { platform: "LINKEDIN", displayName: "Acme LinkedIn", handle: "acme-linkedin" },
-      { demoModeAllowed: true },
-    );
-
-    // Read allowed
-    expect(await listSocialAccounts(testDb, editorA)).toHaveLength(1);
-    expect((await getSocialAccountById(testDb, viewerA, account.id)).id).toBe(account.id);
-
-    // Mutations denied
+    // Editor & Viewer denied on mutations
     for (const ctx of [editorA, viewerA]) {
       await expect(
-        createDemoSocialAccount(
-          testDb,
-          ctx,
-          { platform: "X", displayName: "Forbidden", handle: "forbidden" },
-          { demoModeAllowed: true },
-        ),
-      ).rejects.toBeInstanceOf(TenantForbiddenError);
-
-      await expect(
-        updateSocialAccount(testDb, ctx, {
-          accountId: account.id,
-          displayName: "Tampered",
-          handle: "tampered",
+        persistVerifiedLiveSocialAccount(testDb, ctx, {
+          platform: "FACEBOOK",
+          platformAccountId: "555",
+          displayName: "Blocked",
+          handle: null,
+          avatarUrl: null,
+          accountType: "PAGE",
+          scopes: [],
+          accessToken: "secret",
+          tokenExpiresAt: null,
         }),
       ).rejects.toBeInstanceOf(TenantForbiddenError);
-
-      await expect(
-        setSocialAccountStatus(testDb, ctx, { accountId: account.id, status: "DISABLED" }),
-      ).rejects.toBeInstanceOf(TenantForbiddenError);
-
-      await expect(deleteSocialAccount(testDb, ctx, account.id)).rejects.toBeInstanceOf(
+      await expect(disconnectSocialAccount(testDb, ctx, ig.id)).rejects.toBeInstanceOf(
         TenantForbiddenError,
       );
     }
 
-    const unchanged = await getSocialAccountById(testDb, ownerA, account.id);
-    expect(unchanged.displayName).toBe("Acme LinkedIn");
-    expect(unchanged.status).toBe("ACTIVE");
-  });
-
-  it("enforces strict cross-tenant isolation and blocks IDOR reads, edits, toggles, and deletes", async () => {
-    const { ownerA, ownerB } = await seedWorkspaces();
-
-    const accountB = await createDemoSocialAccount(
-      testDb,
-      ownerB,
-      { platform: "FACEBOOK", displayName: "Org B Page", handle: "orgbpage" },
-      { demoModeAllowed: true },
-    );
-
-    expect(await listSocialAccounts(testDb, ownerA)).toHaveLength(0);
-
-    await expect(getSocialAccountById(testDb, ownerA, accountB.id)).rejects.toBeInstanceOf(
+    // Cross-tenant reads & disconnects rejected
+    expect(await listConnectedSocialAccounts(testDb, ownerB)).toHaveLength(0);
+    await expect(getSocialAccountById(testDb, ownerB, ig.id)).rejects.toBeInstanceOf(
       TenantNotFoundError,
     );
-    await expect(
-      updateSocialAccount(testDb, ownerA, {
-        accountId: accountB.id,
-        displayName: "Hijacked",
-        handle: "hijacked",
-      }),
-    ).rejects.toBeInstanceOf(TenantNotFoundError);
-    await expect(
-      setSocialAccountStatus(testDb, ownerA, { accountId: accountB.id, status: "DISABLED" }),
-    ).rejects.toBeInstanceOf(TenantNotFoundError);
-    await expect(deleteSocialAccount(testDb, ownerA, accountB.id)).rejects.toBeInstanceOf(
+    await expect(disconnectSocialAccount(testDb, ownerB, ig.id)).rejects.toBeInstanceOf(
       TenantNotFoundError,
     );
 
-    // Org B account remains untouched
-    const intact = await getSocialAccountById(testDb, ownerB, accountB.id);
-    expect(intact.displayName).toBe("Org B Page");
-    expect(intact.status).toBe("ACTIVE");
-  });
-
-  it("updates, deactivates, reactivates, and safely deletes unreferenced accounts", async () => {
-    const { ownerA } = await seedWorkspaces();
-
-    const created = await createDemoSocialAccount(
-      testDb,
-      ownerA,
-      { platform: "INSTAGRAM", displayName: "Acme Demo", handle: "acmedemo" },
-      { demoModeAllowed: true },
-    );
-
-    const updated = await updateSocialAccount(testDb, ownerA, {
-      accountId: created.id,
-      displayName: "Acme Demo Official",
-      handle: "acme.official",
-    });
-    expect(updated.displayName).toBe("Acme Demo Official");
-    expect(updated.handle).toBe("acme.official");
-
-    const disabled = await setSocialAccountStatus(testDb, ownerA, {
-      accountId: created.id,
-      status: "DISABLED",
-    });
-    expect(disabled.status).toBe("DISABLED");
-    expect(await countActiveSocialAccountsByMode(testDb, ownerA)).toEqual({
-      demo: 0,
-      live: 0,
-      total: 0,
-    });
-
-    const reactivated = await setSocialAccountStatus(testDb, ownerA, {
-      accountId: created.id,
-      status: "ACTIVE",
-    });
-    expect(reactivated.status).toBe("ACTIVE");
-
-    await deleteSocialAccount(testDb, ownerA, created.id);
-    expect(await listSocialAccounts(testDb, ownerA)).toHaveLength(0);
-  });
-
-  it("refuses deletion when referenced by PostTarget or AnalyticsSnapshot and preserves data", async () => {
-    const { ownerA } = await seedWorkspaces();
-
-    const accountWithPost = await createDemoSocialAccount(
-      testDb,
-      ownerA,
-      { platform: "INSTAGRAM", displayName: "Post-Linked IG", handle: "postlinkedig" },
-      { demoModeAllowed: true },
-    );
+    // Attach a PostTarget to confirm disconnect preserves related records
     const post = await testDb.post.create({
       data: {
         organizationId: ownerA.organizationId,
         authorId: ownerA.userId,
-        content: "Sample draft post",
+        content: "Keep me",
         status: "DRAFT",
       },
     });
@@ -306,42 +221,61 @@ describe("social account service PostgreSQL integration (socialfusion_test)", ()
       data: {
         organizationId: ownerA.organizationId,
         postId: post.id,
-        socialAccountId: accountWithPost.id,
+        socialAccountId: ig.id,
       },
     });
 
-    await expect(deleteSocialAccount(testDb, ownerA, accountWithPost.id)).rejects.toBeInstanceOf(
-      SocialAccountInUseError,
-    );
-    expect(await testDb.socialAccount.findUnique({ where: { id: accountWithPost.id } })).not.toBeNull();
-    expect(await testDb.postTarget.count({ where: { socialAccountId: accountWithPost.id } })).toBe(1);
+    const disconnected = await disconnectSocialAccount(testDb, ownerA, ig.id);
+    expect(disconnected.status).toBe("REVOKED");
+    const rawAfter = await testDb.socialAccount.findUniqueOrThrow({ where: { id: ig.id } });
+    expect(rawAfter.accessTokenEnc).toBeNull();
+    expect(await testDb.postTarget.count({ where: { socialAccountId: ig.id } })).toBe(1);
 
-    // Deactivation still succeeds to retire referenced accounts safely
-    const deactivated = await setSocialAccountStatus(testDb, ownerA, {
-      accountId: accountWithPost.id,
-      status: "DISABLED",
-    });
-    expect(deactivated.status).toBe("DISABLED");
-
-    const accountWithAnalytics = await createDemoSocialAccount(
+    // Reconnect restores ACTIVE status with fresh encrypted token
+    const reconnected = await persistVerifiedLiveSocialAccount(
       testDb,
       ownerA,
-      { platform: "LINKEDIN", displayName: "Analytics-Linked LI", handle: "analyticsli" },
-      { demoModeAllowed: true },
-    );
-    await testDb.analyticsSnapshot.create({
-      data: {
-        organizationId: ownerA.organizationId,
-        socialAccountId: accountWithAnalytics.id,
-        date: new Date("2026-12-01"),
+      {
+        platform: "INSTAGRAM",
+        platformAccountId: "17841499999",
+        displayName: "Acme IG Reconnected",
+        handle: "acme.ig",
+        avatarUrl: null,
+        accountType: "BUSINESS",
+        scopes: ["instagram_business_basic"],
+        accessToken: "IGQ_fresh_token",
+        tokenExpiresAt: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000),
       },
+      { intent: "reconnect" },
+    );
+    expect(reconnected.status).toBe("ACTIVE");
+    expect(reconnected.displayName).toBe("Acme IG Reconnected");
+  });
+
+  it("marks account REAUTH_REQUIRED and clears dead token when Meta returns error 190", async () => {
+    const { ownerA } = await seedWorkspaces();
+
+    const fb = await persistVerifiedLiveSocialAccount(testDb, ownerA, {
+      platform: "FACEBOOK",
+      platformAccountId: "998877",
+      displayName: "Revoked Page",
+      handle: null,
+      avatarUrl: null,
+      accountType: "PAGE",
+      scopes: ["pages_show_list", "pages_read_engagement"],
+      accessToken: "EAAG_about_to_revoke",
+      tokenExpiresAt: null,
     });
 
-    await expect(
-      deleteSocialAccount(testDb, ownerA, accountWithAnalytics.id),
-    ).rejects.toBeInstanceOf(SocialAccountInUseError);
-    expect(
-      await testDb.socialAccount.findUnique({ where: { id: accountWithAnalytics.id } }),
-    ).not.toBeNull();
+    const verifyFacebookPage = vi.fn().mockRejectedValueOnce(new MetaTokenInvalidError());
+    const result = await verifySocialAccountConnection(testDb, ownerA, fb.id, {
+      verifyFacebookPage,
+    });
+
+    expect(result.status).toBe("REAUTH_REQUIRED");
+    expect(result.lastError).toContain("expired or revoked");
+
+    const raw = await testDb.socialAccount.findUniqueOrThrow({ where: { id: fb.id } });
+    expect(raw.accessTokenEnc).toBeNull();
   });
 });

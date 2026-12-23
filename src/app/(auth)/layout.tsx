@@ -15,8 +15,8 @@ const showcasePillars = [
   },
   {
     icon: ShieldCheck,
-    title: "Demo Mode First",
-    description: "Simulated runs stay explicitly labelled “Demo — not published”.",
+    title: "Verified OAuth Security",
+    description: "AES-256-GCM encrypted credentials for Facebook Pages and Instagram.",
   },
 ] as const;
 

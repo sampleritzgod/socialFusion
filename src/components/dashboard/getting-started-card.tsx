@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { getOrgContext } from "@/lib/dal";
 import { getDb } from "@/lib/db";
 import { cn } from "@/lib/utils";
-import { countActiveSocialAccountsByMode } from "@/services/social-accounts/social-account-service";
+import { countConnectedSocialAccounts } from "@/services/social-accounts/social-account-service";
 
 type StageItem = {
   title: string;
@@ -24,17 +24,17 @@ export async function GettingStartedCard() {
 
   const hasWorkspace = Boolean(active);
   const accountCounts = active
-    ? await countActiveSocialAccountsByMode(getDb(), {
+    ? await countConnectedSocialAccounts(getDb(), {
         organizationId: active.organization.id,
         role: active.role,
       })
-    : { demo: 0, live: 0, total: 0 };
+    : { connected: 0, reauthRequired: 0, disconnected: 0 };
 
-  const hasDemoAccounts = accountCounts.demo > 0 || accountCounts.live > 0;
+  const hasConnectedAccounts = accountCounts.connected > 0;
   const stages: StageItem[] = [
     {
       title: "Account & session security",
-      description: "Authenticated session with server-side validation.",
+      description: "Email/password or Google sign-in with server-validated sessions.",
       status: "done",
       badgeLabel: "Ready",
     },
@@ -48,11 +48,11 @@ export async function GettingStartedCard() {
     },
     {
       title: "Connect social accounts",
-      description: hasDemoAccounts
-        ? `${accountCounts.demo} simulated Demo Mode account${accountCounts.demo === 1 ? "" : "s"} active (no live OAuth).`
-        : "Add simulated Demo Mode channels — no real OAuth required.",
-      status: hasDemoAccounts ? "done" : "pending",
-      badgeLabel: hasDemoAccounts ? "Demo ready" : "Available",
+      description: hasConnectedAccounts
+        ? `${accountCounts.connected} verified Facebook/Instagram account${accountCounts.connected === 1 ? "" : "s"} connected.`
+        : "Connect verified Facebook Pages or Instagram Professional accounts via OAuth.",
+      status: hasConnectedAccounts ? "done" : "pending",
+      badgeLabel: hasConnectedAccounts ? "Connected" : "Available",
       href: "/accounts",
     },
     {
@@ -63,7 +63,7 @@ export async function GettingStartedCard() {
     },
     {
       title: "Schedule & publish",
-      description: "Timezone-aware queue with Demo Mode simulation before live APIs.",
+      description: "Timezone-aware scheduling with official publishing scopes.",
       status: "planned",
       badgeLabel: "Planned",
     },

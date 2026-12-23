@@ -1,25 +1,34 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
+import { redirect } from "next/navigation";
 import { requireTenantContext } from "@/lib/dal";
 import { getDb } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { TenantForbiddenError, TenantNotFoundError } from "@/lib/tenant";
 import {
-  createDemoSocialAccountSchema,
-  deleteSocialAccountSchema,
-  toggleSocialAccountStatusSchema,
-  updateSocialAccountSchema,
+  confirmFacebookPageSchema,
+  disconnectSocialAccountSchema,
+  verifySocialAccountSchema,
 } from "@/schemas/social-account";
 import {
-  createDemoSocialAccount,
-  deleteSocialAccount,
-  DemoModeDisabledError,
+  MetaApiError,
+  verifyFacebookPageAccess,
+  type DiscoveredFacebookPage,
+} from "@/services/integrations/facebook-oauth";
+import {
+  consumeOAuthState,
+  FB_SELECT_COOKIE,
+  OAuthStateError,
+} from "@/services/integrations/oauth-state";
+import { decryptToken } from "@/lib/crypto/token-encryption";
+import {
+  disconnectSocialAccount,
   DuplicateSocialAccountError,
-  setSocialAccountStatus,
-  SocialAccountInUseError,
-  updateSocialAccount,
+  persistVerifiedLiveSocialAccount,
+  UnsupportedIntegrationPlatformError,
+  verifySocialAccountConnection,
 } from "@/services/social-accounts/social-account-service";
 import type { FormState } from "@/types/form";
 
@@ -37,25 +46,6 @@ function logUnexpectedError(action: string, error: unknown) {
   console.error(`${action} failed`, { name, code });
 }
 
-function mapDomainError(error: unknown, fallback: string): FormState {
-  if (error instanceof DemoModeDisabledError) {
-    return { message: error.message };
-  }
-  if (error instanceof DuplicateSocialAccountError) {
-    return { message: error.message };
-  }
-  if (error instanceof SocialAccountInUseError) {
-    return { message: error.message };
-  }
-  if (error instanceof TenantForbiddenError) {
-    return { message: "You do not have permission to manage social accounts in this workspace." };
-  }
-  if (error instanceof TenantNotFoundError) {
-    return { message: "Social account not found in the active workspace." };
-  }
-  return { message: fallback };
-}
-
 function revalidateAccountPages() {
   revalidatePath("/accounts");
   revalidatePath("/dashboard");
@@ -69,52 +59,13 @@ async function resolveManageContext() {
   return { userId: ctx.userId, organizationId: ctx.organizationId, role: ctx.role };
 }
 
-export async function createDemoSocialAccountAction(
-  _prev: FormState,
-  formData: FormData,
-): Promise<FormState> {
-  let ctx;
-  try {
-    ctx = await resolveManageContext();
-  } catch (error) {
-    if (error instanceof TenantNotFoundError) {
-      return { message: "Create or select a workspace before adding social accounts." };
-    }
-    if (error instanceof TenantForbiddenError) {
-      return { message: "You do not have permission to manage social accounts in this workspace." };
-    }
-    throw error;
-  }
+type PendingFacebookPayload = {
+  scopes: string[];
+  intent: "connect" | "reconnect";
+  pages: DiscoveredFacebookPage[];
+};
 
-  const raw = {
-    platform: field(formData, "platform"),
-    displayName: field(formData, "displayName"),
-    handle: field(formData, "handle"),
-  };
-  const parsed = createDemoSocialAccountSchema.safeParse(raw);
-  if (!parsed.success) {
-    return { fieldErrors: z.flattenError(parsed.error).fieldErrors, values: raw };
-  }
-
-  try {
-    await createDemoSocialAccount(getDb(), ctx, parsed.data);
-  } catch (error) {
-    if (
-      error instanceof DemoModeDisabledError ||
-      error instanceof DuplicateSocialAccountError ||
-      error instanceof TenantForbiddenError
-    ) {
-      return { ...mapDomainError(error, "We couldn't add this demo account."), values: raw };
-    }
-    logUnexpectedError("createDemoSocialAccountAction", error);
-    return { message: "We couldn't add this demo account. Please try again.", values: raw };
-  }
-
-  revalidateAccountPages();
-  return { ok: true };
-}
-
-export async function updateSocialAccountAction(
+export async function confirmFacebookPageAction(
   _prev: FormState,
   formData: FormData,
 ): Promise<FormState> {
@@ -131,35 +82,100 @@ export async function updateSocialAccountAction(
     throw error;
   }
 
-  const raw = {
-    accountId: field(formData, "accountId"),
-    displayName: field(formData, "displayName"),
-    handle: field(formData, "handle"),
-  };
-  const parsed = updateSocialAccountSchema.safeParse(raw);
+  const parsed = confirmFacebookPageSchema.safeParse({ pageId: field(formData, "pageId") });
   if (!parsed.success) {
-    return { fieldErrors: z.flattenError(parsed.error).fieldErrors, values: raw };
+    return { message: "Please select a valid Facebook Page." };
+  }
+
+  const cookieStore = await cookies();
+  const selectionToken = cookieStore.get(FB_SELECT_COOKIE)?.value;
+  if (!selectionToken) {
+    return { message: "Your Facebook Page selection expired. Please reconnect Facebook." };
+  }
+
+  const db = getDb();
+  let stateRecord;
+  try {
+    stateRecord = await consumeOAuthState(db, {
+      stateToken: selectionToken,
+      provider: "FACEBOOK",
+      expectedUserId: ctx.userId,
+      expectedOrganizationId: ctx.organizationId,
+      expectedIntent: "fb_select",
+    });
+  } catch (error) {
+    cookieStore.delete(FB_SELECT_COOKIE);
+    if (error instanceof OAuthStateError) {
+      return { message: "Your Facebook Page selection expired or was already used. Please try again." };
+    }
+    logUnexpectedError("confirmFacebookPageAction.consume", error);
+    return { message: "We couldn't complete the Facebook Page connection." };
+  }
+
+  cookieStore.delete(FB_SELECT_COOKIE);
+
+  if (!stateRecord.pendingPayloadEnc) {
+    return { message: "No Facebook Pages were found in this authorization session." };
+  }
+
+  let payload: PendingFacebookPayload;
+  try {
+    const aad = `${ctx.organizationId}:${ctx.userId}:fb_select`;
+    payload = JSON.parse(decryptToken(stateRecord.pendingPayloadEnc, aad)) as PendingFacebookPayload;
+  } catch {
+    return { message: "Your Facebook Page selection could not be verified. Please reconnect." };
+  }
+
+  const selectedPage = payload.pages.find((p) => p.pageId === parsed.data.pageId);
+  if (!selectedPage) {
+    return { message: "The selected Facebook Page is not authorized in this session." };
   }
 
   try {
-    await updateSocialAccount(getDb(), ctx, parsed.data);
+    // Verify the Page directly with Meta Graph API before marking it connected.
+    const verified = await verifyFacebookPageAccess(
+      selectedPage.pageId,
+      selectedPage.pageAccessToken,
+    );
+
+    await persistVerifiedLiveSocialAccount(
+      db,
+      ctx,
+      {
+        platform: "FACEBOOK",
+        platformAccountId: verified.pageId,
+        displayName: verified.name,
+        handle: verified.username,
+        avatarUrl: verified.avatarUrl,
+        accountType: verified.category ?? "PAGE",
+        scopes: payload.scopes,
+        accessToken: selectedPage.pageAccessToken,
+        // Long-lived Page tokens issued via a long-lived user token do not carry a fixed expiry.
+        tokenExpiresAt: null,
+      },
+      { intent: payload.intent === "reconnect" ? "reconnect" : "connect" },
+    );
   } catch (error) {
-    if (
-      error instanceof DuplicateSocialAccountError ||
-      error instanceof TenantForbiddenError ||
-      error instanceof TenantNotFoundError
-    ) {
-      return { ...mapDomainError(error, "We couldn't update this account."), values: raw };
+    if (error instanceof DuplicateSocialAccountError) {
+      return { message: error.message };
     }
-    logUnexpectedError("updateSocialAccountAction", error);
-    return { message: "We couldn't update this account. Please try again.", values: raw };
+    if (error instanceof MetaApiError) {
+      return { message: "Meta rejected verification of this Facebook Page. Please try reconnecting." };
+    }
+    logUnexpectedError("confirmFacebookPageAction.persist", error);
+    return { message: "We couldn't save the Facebook Page connection. Please try again." };
   }
 
   revalidateAccountPages();
-  return { ok: true };
+  redirect("/accounts?connected=facebook");
 }
 
-export async function toggleSocialAccountStatusAction(formData: FormData): Promise<FormState> {
+export async function cancelFacebookPageSelectionAction() {
+  (await cookies()).delete(FB_SELECT_COOKIE);
+  redirect("/accounts");
+}
+
+export async function verifySocialAccountAction(formData: FormData): Promise<FormState> {
   let ctx;
   try {
     ctx = await resolveManageContext();
@@ -168,34 +184,42 @@ export async function toggleSocialAccountStatusAction(formData: FormData): Promi
       return { message: "Create or select a workspace first." };
     }
     if (error instanceof TenantForbiddenError) {
-      return { message: "You do not have permission to manage social accounts in this workspace." };
+      return { message: "You do not have permission to verify social accounts." };
     }
     throw error;
   }
 
-  const parsed = toggleSocialAccountStatusSchema.safeParse({
+  const parsed = verifySocialAccountSchema.safeParse({
     accountId: field(formData, "accountId"),
-    status: field(formData, "status"),
   });
   if (!parsed.success) {
-    return { message: "Invalid account status update request." };
+    return { message: "Invalid account verification request." };
   }
 
   try {
-    await setSocialAccountStatus(getDb(), ctx, parsed.data);
+    await verifySocialAccountConnection(getDb(), ctx, parsed.data.accountId);
   } catch (error) {
-    if (error instanceof TenantForbiddenError || error instanceof TenantNotFoundError) {
-      return mapDomainError(error, "We couldn't update this account status.");
+    if (error instanceof TenantNotFoundError) {
+      return { message: "Social account not found in the active workspace." };
     }
-    logUnexpectedError("toggleSocialAccountStatusAction", error);
-    return { message: "We couldn't update this account status. Please try again." };
+    if (error instanceof TenantForbiddenError) {
+      return { message: "You do not have permission to verify social accounts." };
+    }
+    if (error instanceof UnsupportedIntegrationPlatformError) {
+      return { message: error.message };
+    }
+    if (error instanceof MetaApiError) {
+      return { message: error.message };
+    }
+    logUnexpectedError("verifySocialAccountAction", error);
+    return { message: "We couldn't verify this account right now. Please try again." };
   }
 
   revalidateAccountPages();
   return { ok: true };
 }
 
-export async function deleteSocialAccountAction(formData: FormData): Promise<FormState> {
+export async function disconnectSocialAccountAction(formData: FormData): Promise<FormState> {
   let ctx;
   try {
     ctx = await resolveManageContext();
@@ -204,30 +228,29 @@ export async function deleteSocialAccountAction(formData: FormData): Promise<For
       return { message: "Create or select a workspace first." };
     }
     if (error instanceof TenantForbiddenError) {
-      return { message: "You do not have permission to manage social accounts in this workspace." };
+      return { message: "You do not have permission to disconnect social accounts." };
     }
     throw error;
   }
 
-  const parsed = deleteSocialAccountSchema.safeParse({
+  const parsed = disconnectSocialAccountSchema.safeParse({
     accountId: field(formData, "accountId"),
   });
   if (!parsed.success) {
-    return { message: "Invalid account delete request." };
+    return { message: "Invalid disconnect request." };
   }
 
   try {
-    await deleteSocialAccount(getDb(), ctx, parsed.data.accountId);
+    await disconnectSocialAccount(getDb(), ctx, parsed.data.accountId);
   } catch (error) {
-    if (
-      error instanceof SocialAccountInUseError ||
-      error instanceof TenantForbiddenError ||
-      error instanceof TenantNotFoundError
-    ) {
-      return mapDomainError(error, "We couldn't delete this account.");
+    if (error instanceof TenantNotFoundError) {
+      return { message: "Social account not found in the active workspace." };
     }
-    logUnexpectedError("deleteSocialAccountAction", error);
-    return { message: "We couldn't delete this account. Please try again." };
+    if (error instanceof TenantForbiddenError) {
+      return { message: "You do not have permission to disconnect social accounts." };
+    }
+    logUnexpectedError("disconnectSocialAccountAction", error);
+    return { message: "We couldn't disconnect this account. Please try again." };
   }
 
   revalidateAccountPages();
