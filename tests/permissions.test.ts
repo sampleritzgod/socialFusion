@@ -10,10 +10,14 @@ describe("role permissions", () => {
     expect(can("ADMIN", "org:update")).toBe(false);
     expect(can("ADMIN", "member:manage")).toBe(true);
     expect(can("ADMIN", "post:approve")).toBe(true);
+    expect(can("ADMIN", "media:write")).toBe(true);
+    expect(can("ADMIN", "media:manage")).toBe(true);
   });
 
-  it("editor can write content but not approve or manage", () => {
+  it("editor can write content and upload media but not approve, delete media, or manage", () => {
     expect(can("EDITOR", "post:write")).toBe(true);
+    expect(can("EDITOR", "media:write")).toBe(true);
+    expect(can("EDITOR", "media:manage")).toBe(false);
     expect(can("EDITOR", "post:approve")).toBe(false);
     expect(can("EDITOR", "account:manage")).toBe(false);
     expect(can("EDITOR", "member:manage")).toBe(false);

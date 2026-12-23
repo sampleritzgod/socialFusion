@@ -1,4 +1,5 @@
 import "server-only";
+import path from "node:path";
 import { z } from "zod";
 
 /**
@@ -26,6 +27,7 @@ const serverSchema = z.object({
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),
+  MEDIA_STORAGE_DIR: z.string().optional(),
 });
 
 export type ServerEnv = z.infer<typeof serverSchema>;
@@ -188,4 +190,32 @@ export function getInstagramOAuthConfig(): {
     redirectUri,
     graphVersion: getMetaGraphApiVersion(),
   };
+}
+
+export function getCloudinaryConfig(): {
+  cloudName: string;
+  apiKey: string;
+  apiSecret: string;
+} | null {
+  const cloudName = nonEmpty(process.env.CLOUDINARY_CLOUD_NAME);
+  const apiKey = nonEmpty(process.env.CLOUDINARY_API_KEY);
+  const apiSecret = nonEmpty(process.env.CLOUDINARY_API_SECRET);
+  if (!cloudName || !apiKey || !apiSecret) return null;
+  return { cloudName, apiKey, apiSecret };
+}
+
+export function isCloudinaryConfigured(): boolean {
+  return getCloudinaryConfig() !== null;
+}
+
+/**
+ * Private filesystem directory for local development uploads.
+ * Never places files inside `public/` or a publicly writable directory.
+ */
+export function getLocalMediaStorageDir(): string {
+  const configured = nonEmpty(process.env.MEDIA_STORAGE_DIR);
+  if (configured) {
+    return path.resolve(configured);
+  }
+  return path.resolve(process.cwd(), ".data", "media");
 }

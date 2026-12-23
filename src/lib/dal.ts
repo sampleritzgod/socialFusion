@@ -40,6 +40,28 @@ export const getOrgContext = cache(async () => {
 });
 
 /**
+ * Non-redirecting tenant context resolver for HTTP Route Handlers so API
+ * endpoints can return 401/404 JSON responses instead of redirecting to /login.
+ */
+export async function getApiTenantContext() {
+  const user = await getCurrentUser();
+  if (!user) return null;
+  const memberships = await listMemberships(getDb(), user.id);
+  const preferred = parseOrgPreferenceCookie((await cookies()).get(ACTIVE_ORG_COOKIE)?.value);
+  const active = pickActiveMembership(memberships, preferred);
+  if (!active) {
+    return { user, active: null as null };
+  }
+  return {
+    user,
+    active,
+    userId: user.id,
+    organizationId: active.organization.id,
+    role: active.role,
+  };
+}
+
+/**
  * Returns a guaranteed non-null verified tenant context derived strictly from
  * the authenticated session and current PostgreSQL memberships.
  */
