@@ -10,6 +10,7 @@ import {
   isFacebookIntegrationConfigured,
   isInstagramIntegrationConfigured,
 } from "@/config/env";
+import { isTokenEncryptionConfigured } from "@/lib/crypto/token-encryption";
 import { getOrgContext } from "@/lib/dal";
 import { getDb } from "@/lib/db";
 import { can } from "@/lib/permissions";
@@ -100,6 +101,7 @@ export async function AccountsView({
     role: active.role,
   };
 
+  const encryptionConfigured = isTokenEncryptionConfigured();
   const facebookConfigured = isFacebookIntegrationConfigured();
   const instagramConfigured = isInstagramIntegrationConfigured();
   const canManage = can(active.role, "account:manage");
@@ -153,7 +155,25 @@ export async function AccountsView({
     addedByLabel: account.connectedBy?.name ?? account.connectedBy?.email ?? "Workspace member",
   }));
 
-  const anyMissingConfig = !facebookConfigured || !instagramConfigured;
+  const anyMissingConfig = !encryptionConfigured || !facebookConfigured || !instagramConfigured;
+  const partialReady = encryptionConfigured && (facebookConfigured || instagramConfigured) && anyMissingConfig;
+  const missingDetails: string[] = [];
+  if (!encryptionConfigured) {
+    missingDetails.push(
+      "TOKEN_ENCRYPTION_KEY is missing or invalid (32-byte base64 required for encrypted storage).",
+    );
+  } else {
+    if (!facebookConfigured) {
+      missingDetails.push(
+        "Facebook Page OAuth is missing (META_APP_ID, META_APP_SECRET, META_FACEBOOK_REDIRECT_URI).",
+      );
+    }
+    if (!instagramConfigured) {
+      missingDetails.push(
+        "Instagram Business Login is missing (META_INSTAGRAM_APP_ID, META_INSTAGRAM_APP_SECRET, META_INSTAGRAM_REDIRECT_URI).",
+      );
+    }
+  }
 
   return (
     <>
@@ -232,18 +252,22 @@ export async function AccountsView({
           <div className="flex min-w-0 flex-1 items-start gap-2.5 text-[13px] leading-relaxed text-foreground">
             <CircleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
             <div className="space-y-0.5">
-              <p className="font-semibold">Meta OAuth configuration required</p>
+              <p className="font-semibold">
+                {partialReady
+                  ? facebookConfigured
+                    ? "Facebook Page OAuth is ready — Instagram setup pending"
+                    : "Instagram Business Login is ready — Facebook setup pending"
+                  : "Meta OAuth configuration required"}
+              </p>
               <p className="text-xs text-muted-foreground">
-                Real OAuth credentials must be configured server-side in <code className="font-mono">.env</code>{" "}
-                before connecting live accounts.
-                {!facebookConfigured ? " Facebook Page OAuth missing." : ""}
-                {!instagramConfigured ? " Instagram Business Login missing." : ""}
+                {missingDetails.join(" ")}{" "}
+                Configure missing values in <code className="font-mono">.env</code> and restart the server.
                 {" "}Meta App Review is required for users outside approved app roles.
               </p>
             </div>
           </div>
           <Badge variant="warning" className="shrink-0">
-            Setup needed
+            {partialReady ? "Partial setup" : "Setup needed"}
           </Badge>
         </div>
       ) : null}
