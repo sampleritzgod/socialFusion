@@ -24,7 +24,12 @@ export async function GET(request: NextRequest) {
   }
 
   const intentParam = request.nextUrl.searchParams.get("intent");
-  const intent = intentParam === "reconnect" ? "reconnect" : "connect";
+  const intent =
+    intentParam === "publish_upgrade"
+      ? "publish_upgrade"
+      : intentParam === "reconnect"
+        ? "reconnect"
+        : "connect";
   const { codeVerifier, codeChallenge } = generatePkcePair();
 
   const { stateToken } = await createOAuthState(getDb(), {
@@ -39,7 +44,8 @@ export async function GET(request: NextRequest) {
   const authorizeUrl = buildFacebookAuthorizeUrl({
     state: stateToken,
     codeChallenge,
-    rerequest: intent === "reconnect",
+    rerequest: intent === "reconnect" || intent === "publish_upgrade",
+    includePublishScope: intent === "publish_upgrade",
   });
   const response = NextResponse.redirect(authorizeUrl);
   response.cookies.set(`${OAUTH_NONCE_COOKIE}_fb`, stateToken, {

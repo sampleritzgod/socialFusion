@@ -37,6 +37,21 @@ export const POST_STATUS_LABELS: Record<PostStatusValue, string> = {
 };
 
 export type ApprovalDecisionValue = "PENDING" | "APPROVED" | "REJECTED";
+export type PostTargetStatusValue =
+  | "QUEUED"
+  | "PUBLISHING"
+  | "PUBLISHED"
+  | "DEMO_PUBLISHED"
+  | "FAILED"
+  | "CANCELLED";
+export type PublishAttemptStatusValue = "CLAIMED" | "SUCCEEDED" | "FAILED" | "UNCERTAIN";
+export type PublishRetryClassValue =
+  | "NONE"
+  | "TRANSIENT"
+  | "RATE_LIMITED"
+  | "AUTH_REQUIRED"
+  | "PERMANENT"
+  | "UNCERTAIN";
 
 const safeIdSchema = z
   .string()
@@ -149,6 +164,27 @@ export type PostTargetDTO = {
   handle: string | null;
   contentOverride: string | null;
   accountStatus: "ACTIVE" | "REAUTH_REQUIRED" | "REVOKED" | "DISABLED";
+  status: PostTargetStatusValue;
+  platformPostId: string | null;
+  platformPostUrl: string | null;
+  publishedAtIso: string | null;
+  errorMessage: string | null;
+  attemptCount: number;
+  hasPublishPermission: boolean;
+};
+
+export type PublishAttemptDTO = {
+  id: string;
+  postTargetId: string;
+  attemptNumber: number;
+  status: PublishAttemptStatusValue;
+  retryClass: PublishRetryClassValue;
+  providerErrorCode: string | null;
+  errorMessage: string | null;
+  platformPostId: string | null;
+  platformPostUrl: string | null;
+  startedAtIso: string;
+  finishedAtIso: string | null;
 };
 
 export type PostApprovalDTO = {
@@ -176,6 +212,7 @@ export type PostItemDTO = {
   targets: PostTargetDTO[];
   media: MediaItemDTO[];
   approvals: PostApprovalDTO[];
+  attempts: PublishAttemptDTO[];
 };
 
 export type PostSummaryDTO = {
@@ -184,6 +221,8 @@ export type PostSummaryDTO = {
   pendingApprovalCount: number;
   approvedCount: number;
   rejectedCount: number;
+  publishedCount: number;
+  failedCount: number;
   plannedCount: number;
   withMediaCount: number;
 };

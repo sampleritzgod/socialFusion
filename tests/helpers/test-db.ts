@@ -51,6 +51,7 @@ export async function cleanTestDb(db: PrismaClient): Promise<void> {
   assertSafeTestDatabaseUrl(resolveTestDatabaseUrl());
   await db.analyticsSnapshot.deleteMany();
   await db.approval.deleteMany();
+  await db.publishAttempt.deleteMany();
   await db.postTarget.deleteMany();
   await db.media.deleteMany();
   await db.post.deleteMany();

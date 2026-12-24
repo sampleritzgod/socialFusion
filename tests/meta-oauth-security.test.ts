@@ -10,8 +10,10 @@ import {
 import {
   buildFacebookAuthorizeUrl,
   exchangeFacebookCodeForLongLivedUserToken,
+  FACEBOOK_PUBLISH_SCOPES,
   FACEBOOK_SCOPES,
   fetchManageableFacebookPages,
+  hasFacebookPublishCapability,
   MetaApiError,
   MetaTokenInvalidError,
   verifyFacebookPageAccess,
@@ -122,6 +124,34 @@ describe("Meta OAuth environment configuration & redirect allowlist", () => {
       }),
     );
     expect(fbRerequestUrl.searchParams.get("auth_type")).toBe("rerequest");
+
+    const fbPublishUpgradeUrl = new URL(
+      buildFacebookAuthorizeUrl({
+        state: "state-token",
+        codeChallenge: pkce.codeChallenge,
+        includePublishScope: true,
+      }),
+    );
+    expect(fbPublishUpgradeUrl.searchParams.get("scope")).toBe(FACEBOOK_PUBLISH_SCOPES.join(","));
+    expect(fbPublishUpgradeUrl.searchParams.get("auth_type")).toBe("rerequest");
+    expect(
+      hasFacebookPublishCapability({
+        scopes: ["pages_show_list", "pages_read_engagement"],
+        pageTasks: ["CREATE_CONTENT"],
+      }),
+    ).toEqual({ eligible: false, missingScope: true, missingTask: false });
+    expect(
+      hasFacebookPublishCapability({
+        scopes: ["pages_show_list", "pages_manage_posts"],
+        pageTasks: ["ANALYZE"],
+      }),
+    ).toEqual({ eligible: false, missingScope: false, missingTask: true });
+    expect(
+      hasFacebookPublishCapability({
+        scopes: ["pages_show_list", "pages_manage_posts"],
+        pageTasks: ["CREATE_CONTENT", "MANAGE"],
+      }),
+    ).toEqual({ eligible: true, missingScope: false, missingTask: false });
 
     const igUrl = new URL(buildInstagramAuthorizeUrl({ state: "ig-state" }));
     expect(igUrl.origin).toBe("https://www.instagram.com");

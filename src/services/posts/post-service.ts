@@ -80,6 +80,12 @@ export const POST_SELECT = {
       id: true,
       socialAccountId: true,
       contentOverride: true,
+      status: true,
+      platformPostId: true,
+      platformPostUrl: true,
+      publishedAt: true,
+      errorMessage: true,
+      attemptCount: true,
       socialAccount: {
         select: {
           id: true,
@@ -87,6 +93,8 @@ export const POST_SELECT = {
           displayName: true,
           handle: true,
           status: true,
+          scopes: true,
+          pageTasks: true,
         },
       },
     },
@@ -113,6 +121,23 @@ export const POST_SELECT = {
       },
     },
   },
+  publishAttempts: {
+    orderBy: { startedAt: "desc" },
+    take: 50,
+    select: {
+      id: true,
+      postTargetId: true,
+      attemptNumber: true,
+      status: true,
+      retryClass: true,
+      providerErrorCode: true,
+      errorMessage: true,
+      platformPostId: true,
+      platformPostUrl: true,
+      startedAt: true,
+      finishedAt: true,
+    },
+  },
 } satisfies Prisma.PostSelect;
 
 export type PostRecord = Prisma.PostGetPayload<{ select: typeof POST_SELECT }>;
@@ -136,6 +161,17 @@ export function serializePostItem(record: PostRecord): PostItemDTO {
       handle: target.socialAccount.handle,
       contentOverride: target.contentOverride,
       accountStatus: target.socialAccount.status,
+      status: target.status,
+      platformPostId: target.platformPostId,
+      platformPostUrl: target.platformPostUrl,
+      publishedAtIso: target.publishedAt ? target.publishedAt.toISOString() : null,
+      errorMessage: target.errorMessage,
+      attemptCount: target.attemptCount,
+      hasPublishPermission:
+        target.socialAccount.platform === "FACEBOOK"
+          ? target.socialAccount.scopes.includes("pages_manage_posts") &&
+            target.socialAccount.pageTasks.includes("CREATE_CONTENT")
+          : false,
     })),
     media: record.media.map(serializeMediaItem),
     approvals: record.approvals.map((approval) => ({
@@ -150,6 +186,19 @@ export function serializePostItem(record: PostRecord): PostItemDTO {
         : null,
       createdAtIso: approval.createdAt.toISOString(),
       decidedAtIso: approval.decidedAt ? approval.decidedAt.toISOString() : null,
+    })),
+    attempts: record.publishAttempts.map((attempt) => ({
+      id: attempt.id,
+      postTargetId: attempt.postTargetId,
+      attemptNumber: attempt.attemptNumber,
+      status: attempt.status,
+      retryClass: attempt.retryClass,
+      providerErrorCode: attempt.providerErrorCode,
+      errorMessage: attempt.errorMessage,
+      platformPostId: attempt.platformPostId,
+      platformPostUrl: attempt.platformPostUrl,
+      startedAtIso: attempt.startedAt.toISOString(),
+      finishedAtIso: attempt.finishedAt ? attempt.finishedAt.toISOString() : null,
     })),
   };
 }
@@ -309,6 +358,8 @@ export async function getWorkspacePostSummary(
     pendingApprovalCount,
     approvedCount,
     rejectedCount,
+    publishedCount,
+    failedCount,
     plannedCount,
     withMediaCount,
   ] = await Promise.all([
@@ -317,6 +368,12 @@ export async function getWorkspacePostSummary(
     db.post.count({ where: scopeByOrg(ctx, { status: PostStatus.PENDING_APPROVAL }) }),
     db.post.count({ where: scopeByOrg(ctx, { status: PostStatus.APPROVED }) }),
     db.post.count({ where: scopeByOrg(ctx, { status: PostStatus.REJECTED }) }),
+    db.post.count({ where: scopeByOrg(ctx, { status: PostStatus.PUBLISHED }) }),
+    db.post.count({
+      where: scopeByOrg(ctx, {
+        status: { in: [PostStatus.FAILED, PostStatus.PARTIALLY_FAILED] },
+      }),
+    }),
     db.post.count({ where: scopeByOrg(ctx, { plannedFor: { not: null } }) }),
     db.post.count({ where: scopeByOrg(ctx, { media: { some: {} } }) }),
   ]);
@@ -326,6 +383,8 @@ export async function getWorkspacePostSummary(
     pendingApprovalCount,
     approvedCount,
     rejectedCount,
+    publishedCount,
+    failedCount,
     plannedCount,
     withMediaCount,
   };

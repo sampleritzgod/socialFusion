@@ -8,6 +8,26 @@ import { getFacebookOAuthConfig } from "@/config/env";
  * or comment scopes are requested at this stage.
  */
 export const FACEBOOK_SCOPES = ["pages_show_list", "pages_read_engagement"] as const;
+export const FACEBOOK_PUBLISH_REQUIRED_SCOPE = "pages_manage_posts";
+export const FACEBOOK_PUBLISH_REQUIRED_TASK = "CREATE_CONTENT";
+export const FACEBOOK_PUBLISH_SCOPES = [
+  "pages_show_list",
+  "pages_read_engagement",
+  "pages_manage_posts",
+] as const;
+
+export function hasFacebookPublishCapability(account: {
+  scopes: readonly string[];
+  pageTasks: readonly string[];
+}): { eligible: boolean; missingScope: boolean; missingTask: boolean } {
+  const missingScope = !account.scopes.includes(FACEBOOK_PUBLISH_REQUIRED_SCOPE);
+  const missingTask = !account.pageTasks.includes(FACEBOOK_PUBLISH_REQUIRED_TASK);
+  return {
+    eligible: !missingScope && !missingTask,
+    missingScope,
+    missingTask,
+  };
+}
 
 export class MetaApiError extends Error {
   readonly code?: number;
@@ -127,6 +147,7 @@ export function buildFacebookAuthorizeUrl(input: {
   state: string;
   codeChallenge: string;
   rerequest?: boolean;
+  includePublishScope?: boolean;
 }): string {
   const config = getFacebookOAuthConfig();
   const url = new URL(`https://www.facebook.com/${config.graphVersion}/dialog/oauth`);
@@ -134,10 +155,11 @@ export function buildFacebookAuthorizeUrl(input: {
   url.searchParams.set("redirect_uri", config.redirectUri);
   url.searchParams.set("state", input.state);
   url.searchParams.set("response_type", "code");
-  url.searchParams.set("scope", FACEBOOK_SCOPES.join(","));
+  const scopes = input.includePublishScope ? FACEBOOK_PUBLISH_SCOPES : FACEBOOK_SCOPES;
+  url.searchParams.set("scope", scopes.join(","));
   url.searchParams.set("code_challenge", input.codeChallenge);
   url.searchParams.set("code_challenge_method", "S256");
-  if (input.rerequest) {
+  if (input.rerequest || input.includePublishScope) {
     url.searchParams.set("auth_type", "rerequest");
   }
   return url.toString();

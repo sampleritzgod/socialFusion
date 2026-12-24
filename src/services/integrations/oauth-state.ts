@@ -56,7 +56,7 @@ export async function createOAuthState(
     provider: Platform;
     organizationId: string;
     userId: string;
-    intent?: "connect" | "reconnect" | "fb_select";
+    intent?: "connect" | "reconnect" | "publish_upgrade" | "fb_select";
     codeVerifier?: string | null;
     returnTo?: string | null;
     pendingPayloadEnc?: string | null;

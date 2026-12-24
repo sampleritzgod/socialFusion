@@ -25,6 +25,7 @@ function makePost(overrides: Partial<PostItemDTO>): PostItemDTO {
     targets: [],
     media: [],
     approvals: [],
+    attempts: [],
     ...overrides,
   };
 }
@@ -100,6 +101,13 @@ describe("timezone boundary date bucketing & filtering", () => {
           handle: null,
           contentOverride: null,
           accountStatus: "ACTIVE",
+          status: "QUEUED",
+          platformPostId: null,
+          platformPostUrl: null,
+          publishedAtIso: null,
+          errorMessage: null,
+          attemptCount: 0,
+          hasPublishPermission: false,
         },
       ],
     });
@@ -115,6 +123,13 @@ describe("timezone boundary date bucketing & filtering", () => {
           handle: null,
           contentOverride: null,
           accountStatus: "ACTIVE",
+          status: "QUEUED",
+          platformPostId: null,
+          platformPostUrl: null,
+          publishedAtIso: null,
+          errorMessage: null,
+          attemptCount: 0,
+          hasPublishPermission: false,
         },
       ],
     });

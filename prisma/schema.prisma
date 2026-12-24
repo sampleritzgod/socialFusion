@@ -76,6 +76,22 @@ enum ApprovalDecision {
   REJECTED
 }
 
+enum PublishAttemptStatus {
+  CLAIMED
+  SUCCEEDED
+  FAILED
+  UNCERTAIN
+}
+
+enum PublishRetryClass {
+  NONE
+  TRANSIENT
+  RATE_LIMITED
+  AUTH_REQUIRED
+  PERMANENT
+  UNCERTAIN
+}
+
 // ───────────── Identity & tenancy ─────────────
 
 model User {
@@ -150,6 +166,7 @@ model Organization {
   postTargets     PostTarget[]
   media           Media[]
   approvals       Approval[]
+  publishAttempts PublishAttempt[]
   analytics       AnalyticsSnapshot[]
 }
 
@@ -183,6 +200,7 @@ model SocialAccount {
   accountType    String?
   status         SocialAccountStatus @default(ACTIVE)
   scopes         String[]
+  pageTasks      String[]            @default([])
   connectedById  String?
 
   // OAuth credentials. These columns store ENCRYPTED payloads only (AES-256-GCM).
@@ -228,6 +246,7 @@ model Post {
   targets      PostTarget[]
   media        Media[]
   approvals    Approval[]
+  publishAttempts PublishAttempt[]
 
   @@unique([organizationId, id])
   @@index([organizationId, status, scheduledAt])
@@ -256,10 +275,38 @@ model PostTarget {
   // Composite relations guarantee the post and account belong to the same org.
   post          Post          @relation(fields: [organizationId, postId], references: [organizationId, id], onDelete: Cascade)
   socialAccount SocialAccount @relation(fields: [organizationId, socialAccountId], references: [organizationId, id], onDelete: Restrict)
+  publishAttempts PublishAttempt[]
 
   @@unique([postId, socialAccountId])
+  @@unique([organizationId, id])
   @@index([organizationId, status])
   @@index([socialAccountId])
+}
+
+model PublishAttempt {
+  id                String               @id @default(cuid())
+  organizationId    String
+  postId            String
+  postTargetId      String
+  attemptNumber     Int
+  idempotencyKey    String               @unique
+  status            PublishAttemptStatus @default(CLAIMED)
+  retryClass        PublishRetryClass    @default(NONE)
+  providerErrorCode String?
+  errorMessage      String?
+  platformPostId    String?
+  platformPostUrl   String?
+  responseMeta      Json?
+  startedAt         DateTime             @default(now())
+  finishedAt        DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  post         Post         @relation(fields: [organizationId, postId], references: [organizationId, id], onDelete: Cascade)
+  postTarget   PostTarget   @relation(fields: [organizationId, postTargetId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([postTargetId, attemptNumber])
+  @@index([organizationId, postId])
+  @@index([organizationId, postTargetId, startedAt])
 }
 
 model Media {

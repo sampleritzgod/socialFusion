@@ -6,6 +6,7 @@ import {
   CalendarDays,
   CheckCircle2,
   ChevronDown,
+  ExternalLink,
   Eye,
   FileText,
   Image as ImageIcon,
@@ -54,6 +55,8 @@ const STATUS_TABS: { value: "all" | PostStatusValue; label: string }[] = [
   { value: "DRAFT", label: "Drafts" },
   { value: "PENDING_APPROVAL", label: "Pending approval" },
   { value: "APPROVED", label: "Approved" },
+  { value: "PUBLISHED", label: "Published" },
+  { value: "FAILED", label: "Failed" },
   { value: "REJECTED", label: "Rejected" },
 ];
 
@@ -69,6 +72,7 @@ export function PostsClient({
   canCreate,
   canManage,
   canApprove,
+  canPublish,
   roleLabel,
   initialOpenComposer,
   initialStatusFilter = "all",
@@ -81,6 +85,7 @@ export function PostsClient({
   canCreate: boolean;
   canManage: boolean;
   canApprove: boolean;
+  canPublish: boolean;
   roleLabel: string;
   initialOpenComposer: boolean;
   initialStatusFilter?: "all" | PostStatusValue;
@@ -117,6 +122,9 @@ export function PostsClient({
       pendingApprovalCount: posts.filter((p) => p.status === "PENDING_APPROVAL").length,
       approvedCount: posts.filter((p) => p.status === "APPROVED").length,
       rejectedCount: posts.filter((p) => p.status === "REJECTED").length,
+      publishedCount: posts.filter((p) => p.status === "PUBLISHED").length,
+      failedCount: posts.filter((p) => p.status === "FAILED" || p.status === "PARTIALLY_FAILED")
+        .length,
       plannedCount: posts.filter((p) => Boolean(p.plannedForIso)).length,
       withMediaCount: posts.filter((p) => p.media.length > 0).length,
     };
@@ -524,9 +532,42 @@ export function PostsClient({
                 {post.status === "APPROVED" ? (
                   <div className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-success/25 bg-success/10 px-2.5 py-1 text-[11px] font-medium text-success">
                     <CheckCircle2 className="size-3 shrink-0" aria-hidden />
-                    <span>Ready for scheduling (Stage F)</span>
+                    <span>Approved — ready to publish</span>
                   </div>
                 ) : null}
+
+                {(post.status === "PUBLISHED" || post.status === "PARTIALLY_FAILED") ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {post.targets
+                      .filter((t) => t.status === "PUBLISHED" && t.platformPostUrl)
+                      .map((t) => (
+                        <a
+                          key={t.id}
+                          href={t.platformPostUrl!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-success/25 bg-success/10 px-2.5 py-1 text-[11px] font-medium text-success hover:underline"
+                        >
+                          <ExternalLink className="size-3 shrink-0" aria-hidden />
+                          <span>View on {PLATFORM_META[t.platform].shortLabel}</span>
+                        </a>
+                      ))}
+                  </div>
+                ) : null}
+
+                {(post.status === "FAILED" || post.status === "PARTIALLY_FAILED") ? (() => {
+                  const failedTarget = post.targets.find((t) => t.status === "FAILED" && t.errorMessage);
+                  if (!failedTarget) return null;
+                  return (
+                    <div
+                      role="note"
+                      className="flex items-start gap-2 rounded-xl border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                    >
+                      <XCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                      <p className="line-clamp-2">{failedTarget.errorMessage}</p>
+                    </div>
+                  );
+                })() : null}
 
                 {post.media.length > 0 ? (
                   <div className="flex items-center gap-2 overflow-hidden">
@@ -663,6 +704,7 @@ export function PostsClient({
         }
         canDelete={detailPost ? canDeletePost(detailPost) : false}
         canApprove={canApprove}
+        canPublish={canPublish}
         onEdit={openEditComposer}
         onDelete={(post) => {
           setDeleteError(null);

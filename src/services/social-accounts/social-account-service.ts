@@ -51,6 +51,7 @@ export const SOCIAL_ACCOUNT_SELECT = {
   accountType: true,
   status: true,
   scopes: true,
+  pageTasks: true,
   tokenExpiresAt: true,
   lastVerifiedAt: true,
   lastError: true,
@@ -158,6 +159,7 @@ export async function persistVerifiedLiveSocialAccount(
     avatarUrl: string | null;
     accountType: string;
     scopes: string[];
+    pageTasks?: string[];
     accessToken: string;
     refreshToken?: string | null;
     tokenExpiresAt: Date | null;
@@ -199,6 +201,7 @@ export async function persistVerifiedLiveSocialAccount(
         accountType: input.accountType,
         status: SocialAccountStatus.ACTIVE,
         scopes: input.scopes,
+        ...(input.pageTasks !== undefined ? { pageTasks: input.pageTasks } : {}),
         connectedById: ctx.userId,
         accessTokenEnc: encryptedAccess.ciphertext,
         refreshTokenEnc: encryptedRefresh?.ciphertext ?? null,
@@ -224,6 +227,7 @@ export async function persistVerifiedLiveSocialAccount(
       accountType: input.accountType,
       status: SocialAccountStatus.ACTIVE,
       scopes: input.scopes,
+      pageTasks: input.pageTasks ?? [],
       connectedById: ctx.userId,
       accessTokenEnc: encryptedAccess.ciphertext,
       refreshTokenEnc: encryptedRefresh?.ciphertext ?? null,

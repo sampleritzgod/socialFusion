@@ -35,6 +35,7 @@ export type SocialAccountCardData = {
   accountType: string | null;
   status: "ACTIVE" | "REAUTH_REQUIRED" | "REVOKED" | "DISABLED";
   scopes: string[];
+  pageTasks: string[];
   lastVerifiedAtLabel: string | null;
   tokenExpiresAtLabel: string | null;
   lastError: string | null;
@@ -72,6 +73,10 @@ export function AccountCard({
   const isConnected = account.status === "ACTIVE" && Boolean(account.lastVerifiedAtLabel);
   const needsReauth = account.status === "REAUTH_REQUIRED";
   const isDisconnected = account.status === "REVOKED" || account.status === "DISABLED";
+  const isFacebookPublishReady =
+    account.platform === "FACEBOOK" &&
+    account.scopes.includes("pages_manage_posts") &&
+    account.pageTasks.includes("CREATE_CONTENT");
   const reconnectHref =
     account.platform === "FACEBOOK"
       ? "/api/integrations/facebook/start?intent=reconnect"
@@ -163,6 +168,13 @@ export function AccountCard({
           ) : (
             <Badge variant="muted">Disconnected</Badge>
           )}
+          {isConnected && account.platform === "FACEBOOK" ? (
+            isFacebookPublishReady ? (
+              <Badge variant="success">Publishing ready</Badge>
+            ) : (
+              <Badge variant="warning">Read-only</Badge>
+            )
+          ) : null}
         </div>
 
         {account.lastError ? (
@@ -194,6 +206,12 @@ export function AccountCard({
             <dt>Scopes</dt>
             <dd className="truncate">{account.scopes.length > 0 ? account.scopes.join(", ") : "—"}</dd>
           </div>
+          {account.platform === "FACEBOOK" && account.pageTasks.length > 0 ? (
+            <div className="flex items-center justify-between gap-2">
+              <dt>Page tasks</dt>
+              <dd className="truncate font-mono text-[11px]">{account.pageTasks.join(", ")}</dd>
+            </div>
+          ) : null}
           <div className="flex items-center justify-between gap-2">
             <dt>Connected by</dt>
             <dd className="truncate">{account.addedByLabel}</dd>
@@ -225,6 +243,14 @@ export function AccountCard({
               >
                 <RefreshCw className={cn("size-3.5", pending && "animate-spin")} aria-hidden />
                 {pending ? "Verifying…" : "Verify"}
+              </Button>
+            ) : null}
+
+            {isConnected && account.platform === "FACEBOOK" && !isFacebookPublishReady && providerConfigured ? (
+              <Button asChild size="sm">
+                <a href="/api/integrations/facebook/start?intent=publish_upgrade">
+                  Enable publishing
+                </a>
               </Button>
             ) : null}
 

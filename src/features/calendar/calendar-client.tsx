@@ -92,6 +92,7 @@ export function CalendarClient({
   canCreate,
   canManage,
   canApprove,
+  canPublish,
   roleLabel,
 }: {
   initialPosts: PostItemDTO[];
@@ -102,6 +103,7 @@ export function CalendarClient({
   canCreate: boolean;
   canManage: boolean;
   canApprove: boolean;
+  canPublish: boolean;
   roleLabel: string;
 }) {
   const router = useRouter();
@@ -776,6 +778,7 @@ export function CalendarClient({
         }
         canDelete={detailPost ? canDeletePost(detailPost) : false}
         canApprove={canApprove}
+        canPublish={canPublish}
         onEdit={openEditComposer}
         onDelete={(post) => {
           setDeleteError(null);

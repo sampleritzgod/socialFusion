@@ -58,6 +58,10 @@ export async function PostsView({
       .length,
     approvedCount: initialPosts.filter((p) => p.status === PostStatus.APPROVED).length,
     rejectedCount: initialPosts.filter((p) => p.status === PostStatus.REJECTED).length,
+    publishedCount: initialPosts.filter((p) => p.status === PostStatus.PUBLISHED).length,
+    failedCount: initialPosts.filter(
+      (p) => p.status === PostStatus.FAILED || p.status === PostStatus.PARTIALLY_FAILED,
+    ).length,
     plannedCount: initialPosts.filter((p) => p.plannedForIso !== null).length,
     withMediaCount: initialPosts.filter((p) => p.media.length > 0).length,
   };
@@ -65,6 +69,7 @@ export async function PostsView({
   const canCreate = can(active.role, "post:write");
   const canManage = can(active.role, "post:manage");
   const canApprove = can(active.role, "post:approve");
+  const canPublish = can(active.role, "post:publish");
   const requestedStatus = params.status?.toUpperCase();
   const initialStatusFilter: "all" | PostStatusValue =
     requestedStatus && (POST_STATUS_VALUES as readonly string[]).includes(requestedStatus)
@@ -81,6 +86,7 @@ export async function PostsView({
       canCreate={canCreate}
       canManage={canManage}
       canApprove={canApprove}
+      canPublish={canPublish}
       roleLabel={active.role.toLowerCase()}
       initialOpenComposer={canCreate && params.new === "1"}
       initialStatusFilter={initialStatusFilter}

@@ -50,6 +50,8 @@ const ERROR_MESSAGES: Record<string, string> = {
 
 const SUCCESS_MESSAGES: Record<string, string> = {
   facebook: "Facebook Page verified with Meta Graph API and connected to this workspace.",
+  facebook_publish:
+    "Facebook Page publishing permission (pages_manage_posts & CREATE_CONTENT) verified and enabled.",
   instagram: "Instagram Professional account verified with Meta and connected to this workspace.",
 };
 
@@ -79,7 +81,7 @@ function formatDateTimeUtc(date: Date | null): string | null {
 
 type PendingFacebookPayload = {
   scopes: string[];
-  intent: "connect" | "reconnect";
+  intent: "connect" | "reconnect" | "publish_upgrade";
   pages: DiscoveredFacebookPage[];
 };
 
@@ -171,6 +173,7 @@ export async function AccountsView({
     accountType: account.accountType,
     status: account.status,
     scopes: account.scopes,
+    pageTasks: account.pageTasks,
     lastVerifiedAtLabel: formatDateTimeUtc(account.lastVerifiedAt),
     tokenExpiresAtLabel: formatShortDate(account.tokenExpiresAt),
     lastError: account.lastError,

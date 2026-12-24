@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { CalendarClock, CheckCircle2, FileText } from "lucide-react";
+import { CalendarClock, FileText } from "lucide-react";
 import { Suspense } from "react";
 import { ConnectedAccountsStat } from "@/components/dashboard/connected-accounts-stat";
 import { GettingStartedCard } from "@/components/dashboard/getting-started-card";
 import { PendingApprovalsStat } from "@/components/dashboard/pending-approvals-stat";
+import { PublishedPostsStat } from "@/components/dashboard/published-posts-stat";
 import { UpcomingPostsCard } from "@/components/dashboard/upcoming-posts-card";
 import { WorkflowOverviewCard } from "@/components/dashboard/workflow-overview-card";
 import { WorkspaceActivityCard } from "@/components/dashboard/workspace-activity-card";
@@ -50,15 +51,9 @@ export default function DashboardPage() {
           hint="No scheduled posts yet — UTC queue arrives with scheduling"
           className="sf-enter sf-delay-2"
         />
-        <StatCard
-          title="Published Posts"
-          value={null}
-          icon={CheckCircle2}
-          tone="success"
-          statusLabel="Live only"
-          hint="No published posts yet — counts real external publishes only"
-          className="sf-enter sf-delay-3"
-        />
+        <Suspense fallback={<Skeleton className="h-[168px] rounded-2xl" />}>
+          <PublishedPostsStat />
+        </Suspense>
         <Suspense fallback={<Skeleton className="h-[168px] rounded-2xl" />}>
           <PendingApprovalsStat />
         </Suspense>

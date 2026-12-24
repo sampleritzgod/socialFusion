@@ -55,6 +55,7 @@ export async function CalendarView() {
       canCreate={can(active.role, "post:write")}
       canManage={can(active.role, "post:manage")}
       canApprove={can(active.role, "post:approve")}
+      canPublish={can(active.role, "post:publish")}
       roleLabel={active.role.toLowerCase()}
     />
   );

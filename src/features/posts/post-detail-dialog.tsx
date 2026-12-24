@@ -1,11 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   CalendarDays,
   CheckCircle2,
   Clock,
+  ExternalLink,
+  Globe,
   Pencil,
   RotateCcw,
   Send,
@@ -33,7 +36,12 @@ import { validatePostForTargets, type PlatformValidationIssue } from "@/lib/plat
 import { cn } from "@/lib/utils";
 import { APPROVAL_COMMENT_MAX, APPROVAL_REJECT_REASON_MIN } from "@/schemas/approval";
 import type { MediaItemDTO } from "@/schemas/media";
-import type { ApprovalDecisionValue, PostItemDTO } from "@/schemas/post";
+import type {
+  ApprovalDecisionValue,
+  PostItemDTO,
+  PostTargetStatusValue,
+  PublishAttemptStatusValue,
+} from "@/schemas/post";
 import { AccountConnectionBadge, PostStatusBadge } from "./post-status-badge";
 
 const APPROVAL_BADGE_VARIANT: Record<
@@ -51,6 +59,28 @@ const APPROVAL_LABELS: Record<ApprovalDecisionValue, string> = {
   REJECTED: "Rejected",
 };
 
+const TARGET_STATUS_META: Record<
+  PostTargetStatusValue,
+  { label: string; variant: "muted" | "default" | "success" | "warning" | "destructive" }
+> = {
+  QUEUED: { label: "Queued", variant: "muted" },
+  PUBLISHING: { label: "Publishing", variant: "default" },
+  PUBLISHED: { label: "Published", variant: "success" },
+  DEMO_PUBLISHED: { label: "Demo — not published", variant: "warning" },
+  FAILED: { label: "Failed", variant: "destructive" },
+  CANCELLED: { label: "Cancelled", variant: "muted" },
+};
+
+const ATTEMPT_STATUS_META: Record<
+  PublishAttemptStatusValue,
+  { label: string; variant: "muted" | "default" | "success" | "warning" | "destructive" }
+> = {
+  CLAIMED: { label: "In progress", variant: "default" },
+  SUCCEEDED: { label: "Succeeded", variant: "success" },
+  FAILED: { label: "Failed", variant: "destructive" },
+  UNCERTAIN: { label: "Needs verification", variant: "warning" },
+};
+
 export function PostDetailDialog({
   post,
   open,
@@ -58,6 +88,7 @@ export function PostDetailDialog({
   canEdit,
   canDelete,
   canApprove,
+  canPublish = false,
   onEdit,
   onDelete,
   onUpdated,
@@ -68,16 +99,18 @@ export function PostDetailDialog({
   canEdit: boolean;
   canDelete: boolean;
   canApprove: boolean;
+  canPublish?: boolean;
   onEdit: (post: PostItemDTO) => void;
   onDelete: (post: PostItemDTO) => void;
   onUpdated: (post: PostItemDTO, notice: string) => void;
 }) {
   const [previewMedia, setPreviewMedia] = useState<MediaItemDTO | null>(null);
-  const [reviewMode, setReviewMode] = useState<"none" | "approve" | "reject">("none");
+  const [reviewMode, setReviewMode] = useState<"none" | "approve" | "reject" | "publish">("none");
   const [reviewComment, setReviewComment] = useState("");
+  const [pendingIdempotencyKey, setPendingIdempotencyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState<
-    "submit" | "withdraw" | "approve" | "reject" | null
+    "submit" | "withdraw" | "approve" | "reject" | "publish" | null
   >(null);
 
   if (!post) return null;
@@ -111,19 +144,36 @@ export function PostDetailDialog({
     (post.status === "DRAFT" || post.status === "REJECTED" || post.status === "APPROVED");
   const canReview = canApprove && post.status === "PENDING_APPROVAL";
 
+  const fbTargetsToPublish = post.targets.filter(
+    (t) => t.platform === "FACEBOOK" && (t.status === "QUEUED" || t.status === "FAILED"),
+  );
+  const hasUncertainAttempt = post.attempts.some((a) => a.status === "UNCERTAIN");
+  const missingFbPublishScope = fbTargetsToPublish.some((t) => !t.hasPublishPermission);
+  const needsAccountReconnect = fbTargetsToPublish.some((t) => t.accountStatus !== "ACTIVE");
+  const isPublishableStatus =
+    post.status === "APPROVED" || post.status === "FAILED" || post.status === "PARTIALLY_FAILED";
+  const canInitiatePublish =
+    canPublish && isPublishableStatus && fbTargetsToPublish.length > 0 && !hasUncertainAttempt;
+  const publishBlockedReason =
+    missingFbPublishScope || needsAccountReconnect;
+
   async function runWorkflowAction(
-    action: "submit" | "withdraw" | "approve" | "reject",
+    action: "submit" | "withdraw" | "approve" | "reject" | "publish",
     body?: Record<string, unknown>,
+    extraHeaders?: Record<string, string>,
   ) {
     if (!post) return;
     setActionError(null);
     setActionBusy(action);
     try {
+      const headers: Record<string, string> = { ...(extraHeaders ?? {}) };
+      if (body) headers["Content-Type"] = "application/json";
+
       const res = await fetch(
         `/api/posts/${encodeURIComponent(post.id)}/${action}`,
         {
           method: "POST",
-          headers: body ? { "Content-Type": "application/json" } : undefined,
+          headers: Object.keys(headers).length > 0 ? headers : undefined,
           body: body ? JSON.stringify(body) : undefined,
         },
       );
@@ -132,7 +182,7 @@ export function PostDetailDialog({
         error?: string;
       };
       if (!res.ok || !payload.item) {
-        setActionError(payload.error ?? "Could not complete this workflow action.");
+        setActionError(payload.error ?? "Could not complete this action.");
         return;
       }
 
@@ -142,12 +192,19 @@ export function PostDetailDialog({
         withdraw: `Withdrew "${label}" back to draft.`,
         approve: `Approved "${label}".`,
         reject: `Rejected "${label}" with feedback.`,
+        publish:
+          payload.item.status === "PUBLISHED"
+            ? `Published "${label}" to Facebook.`
+            : payload.item.status === "PARTIALLY_FAILED"
+              ? `Published "${label}" with partial failures. Review target statuses.`
+              : `Publishing finished for "${label}" with failures. Review error details.`,
       };
       setReviewMode("none");
       setReviewComment("");
+      setPendingIdempotencyKey(null);
       onUpdated(payload.item, notices[action]);
     } catch {
-      setActionError("Network error while updating approval status. Please try again.");
+      setActionError("Network error while updating post status. Please try again.");
     } finally {
       setActionBusy(null);
     }
@@ -169,16 +226,34 @@ export function PostDetailDialog({
     void runWorkflowAction("approve", { comment: trimmed.length > 0 ? trimmed : null });
   }
 
+  function handleConfirmPublish() {
+    const key =
+      pendingIdempotencyKey ??
+      (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `pub-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+    setPendingIdempotencyKey(key);
+    void runWorkflowAction("publish", undefined, { "Idempotency-Key": key });
+  }
+
   function statusDescription() {
     switch (post?.status) {
       case "PENDING_APPROVAL":
         return "Submitted for workspace review. Withdraw to draft before editing content.";
       case "APPROVED":
-        return "Approved by a workspace reviewer. Not yet scheduled or published automatically.";
+        return "Approved by a workspace reviewer and eligible to publish to authorized Facebook Pages.";
       case "REJECTED":
         return "Changes requested during review. Edit the content and resubmit for approval.";
+      case "PUBLISHING":
+        return "Publishing in progress with Meta Graph API.";
+      case "PUBLISHED":
+        return "Confirmed published to external platform account(s).";
+      case "PARTIALLY_FAILED":
+        return "Some targets published while others failed. Check individual target statuses below.";
+      case "FAILED":
+        return "Publishing failed. Inspect the target error details below before retrying.";
       case "SCHEDULED":
-        return "Scheduled for publication. Automatic publishing execution is not yet active.";
+        return "Scheduled for publication. Automatic background scheduling worker is not yet active.";
       default:
         return "Draft content details and editorial planning metadata. This post has not been approved, scheduled, or published.";
     }
@@ -193,6 +268,7 @@ export function PostDetailDialog({
           if (!next) {
             setReviewMode("none");
             setReviewComment("");
+            setPendingIdempotencyKey(null);
             setActionError(null);
           }
           onOpenChange(next);
@@ -217,14 +293,102 @@ export function PostDetailDialog({
               >
                 <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden />
                 <p>
-                  Approved and eligible for future scheduling (Stage F). Not yet scheduled or
-                  published automatically.
+                  Approved and eligible to publish to connected Facebook Pages with{" "}
+                  <code className="font-mono">pages_manage_posts</code> permission.
                 </p>
               </div>
             ) : null}
 
-            {/* Inline approve / reject panel for reviewers */}
-            {canReview && reviewMode !== "none" ? (
+            {hasUncertainAttempt ? (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-xl border border-warning/35 bg-warning/10 px-4 py-3 text-xs leading-relaxed text-warning"
+              >
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+                <p>
+                  A previous publishing attempt timed out or returned an ambiguous result. Verify on
+                  your Facebook Page before retrying so a duplicate post is not created.
+                </p>
+              </div>
+            ) : null}
+
+            {canPublish && isPublishableStatus && needsAccountReconnect ? (
+              <div
+                role="note"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/35 bg-warning/10 px-4 py-3 text-xs text-warning"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  <p>
+                    One or more target Facebook Pages require reconnection before publishing.
+                  </p>
+                </div>
+                <Button asChild variant="outline" size="sm">
+                  <Link href="/accounts">Reconnect account</Link>
+                </Button>
+              </div>
+            ) : canPublish && isPublishableStatus && missingFbPublishScope ? (
+              <div
+                role="note"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/35 bg-warning/10 px-4 py-3 text-xs text-warning"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  <p>
+                    Facebook publishing permission (<code className="font-mono">pages_manage_posts</code>{" "}
+                    &amp; <code className="font-mono">CREATE_CONTENT</code>) is required before
+                    publishing to this Page.
+                  </p>
+                </div>
+                <Button asChild variant="outline" size="sm">
+                  <a href="/api/integrations/facebook/start?intent=publish_upgrade">
+                    Enable Facebook publishing
+                  </a>
+                </Button>
+              </div>
+            ) : null}
+
+            {/* Inline approve / reject / publish confirmation panel */}
+            {reviewMode === "publish" && canInitiatePublish && !publishBlockedReason ? (
+              <section className="space-y-3 rounded-xl border border-primary/30 bg-accent/60 p-4 dark:border-[#5EBE97]/30 dark:bg-[#103227]/60">
+                <div className="space-y-0.5">
+                  <h3 className="text-sm font-semibold text-foreground">
+                    Publish live to Facebook?
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    This will immediately send a real public post via the official Meta Graph API to{" "}
+                    <strong>
+                      {fbTargetsToPublish.map((t) => t.displayName).join(", ")}
+                    </strong>
+                    .
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={Boolean(actionBusy)}
+                    onClick={() => {
+                      setReviewMode("none");
+                      setPendingIdempotencyKey(null);
+                      setActionError(null);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={Boolean(actionBusy)}
+                    onClick={handleConfirmPublish}
+                  >
+                    <Globe className="size-3.5" aria-hidden />
+                    {actionBusy === "publish" ? "Publishing…" : "Confirm live publish"}
+                  </Button>
+                </div>
+              </section>
+            ) : canReview && (reviewMode === "approve" || reviewMode === "reject") ? (
               <section className="space-y-3 rounded-xl border border-border bg-secondary/40 p-4">
                 <div className="space-y-0.5">
                   <h3 className="text-sm font-semibold text-foreground">
@@ -232,7 +396,7 @@ export function PostDetailDialog({
                   </h3>
                   <p className="text-xs text-muted-foreground">
                     {reviewMode === "approve"
-                      ? "Add an optional reviewer note. Approval marks the post ready but does not publish it automatically."
+                      ? "Add an optional reviewer note. Approval marks the post eligible for publishing."
                       : "Explain what needs to change so the author can revise and resubmit."}
                   </p>
                 </div>
@@ -320,6 +484,7 @@ export function PostDetailDialog({
                   {post.targets.map((target) => {
                     const handle = formatAccountHandle(target.platform, target.handle);
                     const targetIssues = issuesByAccount.get(target.socialAccountId) ?? [];
+                    const targetMeta = TARGET_STATUS_META[target.status];
                     return (
                       <div
                         key={target.id}
@@ -332,17 +497,57 @@ export function PostDetailDialog({
                             {handle ?? PLATFORM_META[target.platform].shortLabel}
                           </span>
                           <AccountConnectionBadge status={target.accountStatus} />
-                          {target.contentOverride ? (
-                            <Badge variant="outline" className="ml-auto text-[10px]">
+                          <Badge variant={targetMeta.variant} className="ml-auto text-[10px]">
+                            {targetMeta.label}
+                          </Badge>
+                        </div>
+
+                        {target.contentOverride ? (
+                          <div className="mt-2 space-y-1">
+                            <Badge variant="outline" className="text-[10px]">
                               Custom caption
                             </Badge>
-                          ) : null}
-                        </div>
-                        {target.contentOverride ? (
-                          <p className="mt-2 rounded-lg border border-border bg-secondary/35 px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap text-foreground/90">
-                            {target.contentOverride}
+                            <p className="rounded-lg border border-border bg-secondary/35 px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap text-foreground/90">
+                              {target.contentOverride}
+                            </p>
+                          </div>
+                        ) : null}
+
+                        {target.status === "PUBLISHED" ? (
+                          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-success/25 bg-success/10 px-3 py-2 text-[11px] text-success">
+                            <div className="space-y-0.5">
+                              {target.platformPostId ? (
+                                <p className="font-mono">Post ID: {target.platformPostId}</p>
+                              ) : null}
+                              {target.publishedAtIso ? (
+                                <p>
+                                  Published <LocalDateTime iso={target.publishedAtIso} />
+                                </p>
+                              ) : null}
+                            </div>
+                            {target.platformPostUrl ? (
+                              <a
+                                href={target.platformPostUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-semibold hover:underline"
+                              >
+                                <ExternalLink className="size-3" aria-hidden />
+                                View on {PLATFORM_META[target.platform].shortLabel}
+                              </a>
+                            ) : null}
+                          </div>
+                        ) : null}
+
+                        {target.status === "FAILED" && target.errorMessage ? (
+                          <p
+                            role="alert"
+                            className="mt-2 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-[11px] text-destructive"
+                          >
+                            {target.errorMessage}
                           </p>
                         ) : null}
+
                         {targetIssues.length > 0 ? (
                           <ul className="mt-2 space-y-1">
                             {targetIssues.map((issue) => (
@@ -395,6 +600,72 @@ export function PostDetailDialog({
                     </button>
                   ))}
                 </div>
+              </section>
+            ) : null}
+
+            {/* Publishing history timeline */}
+            {post.attempts.length > 0 ? (
+              <section className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase">
+                    Publishing history
+                  </h3>
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
+                    {post.attempts.length}{" "}
+                    {post.attempts.length === 1 ? "attempt" : "attempts"}
+                  </span>
+                </div>
+                <ol className="space-y-2">
+                  {post.attempts.map((attempt) => {
+                    const meta = ATTEMPT_STATUS_META[attempt.status];
+                    return (
+                      <li
+                        key={attempt.id}
+                        className="rounded-xl border border-border bg-secondary/25 px-3.5 py-3 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-foreground">
+                              Attempt #{attempt.attemptNumber}
+                            </span>
+                            <Badge variant={meta.variant} className="text-[10px]">
+                              {meta.label}
+                            </Badge>
+                            {attempt.retryClass !== "NONE" ? (
+                              <Badge variant="outline" className="text-[10px]">
+                                {attempt.retryClass}
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <span className="text-[11px] text-muted-foreground tabular-nums">
+                            <LocalDateTime iso={attempt.finishedAtIso ?? attempt.startedAtIso} />
+                          </span>
+                        </div>
+                        {attempt.platformPostId ? (
+                          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-foreground/90">
+                            <span className="font-mono">Post ID: {attempt.platformPostId}</span>
+                            {attempt.platformPostUrl ? (
+                              <a
+                                href={attempt.platformPostUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-medium text-success hover:underline"
+                              >
+                                <ExternalLink className="size-3" aria-hidden />
+                                Open post
+                              </a>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {attempt.errorMessage ? (
+                          <p className="mt-1.5 rounded-lg border border-border bg-card px-3 py-2 text-[11px] text-destructive">
+                            {attempt.errorMessage}
+                          </p>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ol>
               </section>
             ) : null}
 
@@ -516,6 +787,27 @@ export function PostDetailDialog({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {canInitiatePublish && reviewMode === "none" ? (
+                <Button
+                  type="button"
+                  disabled={Boolean(actionBusy) || publishBlockedReason}
+                  onClick={() => {
+                    setActionError(null);
+                    setPendingIdempotencyKey(
+                      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+                        ? crypto.randomUUID()
+                        : `pub-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+                    );
+                    setReviewMode("publish");
+                  }}
+                >
+                  <Globe className="size-4" aria-hidden />
+                  {post.status === "FAILED" || post.status === "PARTIALLY_FAILED"
+                    ? "Retry publish"
+                    : "Publish Now"}
+                </Button>
+              ) : null}
+
               {canReview && reviewMode === "none" ? (
                 <>
                   <Button
