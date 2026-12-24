@@ -5,10 +5,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { getOrgContext } from "@/lib/dal";
 import { getDb } from "@/lib/db";
 import { can } from "@/lib/permissions";
-import {
-  getWorkspaceMediaSummary,
-  listWorkspaceMedia,
-} from "@/services/media/media-service";
+import { listWorkspaceMedia } from "@/services/media/media-service";
 import { getMediaStorageStatus } from "@/services/media/storage";
 import { MediaLibraryClient } from "./media-library-client";
 
@@ -39,10 +36,12 @@ export async function MediaView() {
     role: active.role,
   };
 
-  const [initialItems, initialSummary] = await Promise.all([
-    listWorkspaceMedia(db, ctx),
-    getWorkspaceMediaSummary(db, ctx),
-  ]);
+  const initialItems = await listWorkspaceMedia(db, ctx);
+  const initialSummary = {
+    totalCount: initialItems.length,
+    totalBytes: initialItems.reduce((sum, item) => sum + item.bytes, 0),
+    attachedCount: initialItems.filter((item) => item.attachedPostCount > 0).length,
+  };
   const storageStatus = getMediaStorageStatus();
 
   return (

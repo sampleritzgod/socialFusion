@@ -106,6 +106,29 @@ export async function getSocialAccountById(
   return assertTenantRecord(record, "Social account");
 }
 
+export function summarizeConnectedSocialAccounts(
+  accounts: ReadonlyArray<{ status: SocialAccountStatus; lastVerifiedAt: Date | null }>,
+): { connected: number; reauthRequired: number; disconnected: number } {
+  let connected = 0;
+  let reauthRequired = 0;
+  let disconnected = 0;
+
+  for (const account of accounts) {
+    if (account.status === SocialAccountStatus.ACTIVE && account.lastVerifiedAt !== null) {
+      connected += 1;
+    } else if (account.status === SocialAccountStatus.REAUTH_REQUIRED) {
+      reauthRequired += 1;
+    } else if (
+      account.status === SocialAccountStatus.REVOKED ||
+      account.status === SocialAccountStatus.DISABLED
+    ) {
+      disconnected += 1;
+    }
+  }
+
+  return { connected, reauthRequired, disconnected };
+}
+
 export async function countConnectedSocialAccounts(
   db: Db,
   ctx: Pick<TenantContext, "organizationId" | "role">,
@@ -113,28 +136,11 @@ export async function countConnectedSocialAccounts(
   if (!can(ctx.role, "read")) {
     throw new TenantForbiddenError();
   }
-  const [connected, reauthRequired, disconnected] = await Promise.all([
-    db.socialAccount.count({
-      where: scopeByOrg(ctx, {
-        mode: ConnectionMode.LIVE,
-        status: SocialAccountStatus.ACTIVE,
-        lastVerifiedAt: { not: null },
-      }),
-    }),
-    db.socialAccount.count({
-      where: scopeByOrg(ctx, {
-        mode: ConnectionMode.LIVE,
-        status: SocialAccountStatus.REAUTH_REQUIRED,
-      }),
-    }),
-    db.socialAccount.count({
-      where: scopeByOrg(ctx, {
-        mode: ConnectionMode.LIVE,
-        status: { in: [SocialAccountStatus.REVOKED, SocialAccountStatus.DISABLED] },
-      }),
-    }),
-  ]);
-  return { connected, reauthRequired, disconnected };
+  const rows = await db.socialAccount.findMany({
+    where: scopeByOrg(ctx, { mode: ConnectionMode.LIVE }),
+    select: { status: true, lastVerifiedAt: true },
+  });
+  return summarizeConnectedSocialAccounts(rows);
 }
 
 /**

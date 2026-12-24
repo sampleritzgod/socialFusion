@@ -20,8 +20,8 @@ import {
   readPendingOAuthSelection,
 } from "@/services/integrations/oauth-state";
 import {
-  countConnectedSocialAccounts,
   listConnectedSocialAccounts,
+  summarizeConnectedSocialAccounts,
 } from "@/services/social-accounts/social-account-service";
 import { AccountCard, type SocialAccountCardData } from "./account-card";
 import { FacebookPageSelectorDialog } from "./facebook-page-selector-dialog";
@@ -120,10 +120,8 @@ export async function AccountsView({
   const instagramConfigured = isInstagramIntegrationConfigured();
   const canManage = can(active.role, "account:manage");
 
-  const [accounts, counts] = await Promise.all([
-    listConnectedSocialAccounts(db, ctx),
-    countConnectedSocialAccounts(db, ctx),
-  ]);
+  const accounts = await listConnectedSocialAccounts(db, ctx);
+  const counts = summarizeConnectedSocialAccounts(accounts);
 
   let pendingPages: { pageId: string; name: string; username: string | null; category: string | null }[] | null =
     null;

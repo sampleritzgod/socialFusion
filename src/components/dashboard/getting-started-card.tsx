@@ -3,10 +3,8 @@ import { connection } from "next/server";
 import { CheckCircle2, CircleDashed, Clock } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { getOrgContext } from "@/lib/dal";
-import { getDb } from "@/lib/db";
+import { getCachedConnectedAccountCounts, getOrgContext } from "@/lib/dal";
 import { cn } from "@/lib/utils";
-import { countConnectedSocialAccounts } from "@/services/social-accounts/social-account-service";
 
 type StageItem = {
   title: string;
@@ -24,10 +22,7 @@ export async function GettingStartedCard() {
 
   const hasWorkspace = Boolean(active);
   const accountCounts = active
-    ? await countConnectedSocialAccounts(getDb(), {
-        organizationId: active.organization.id,
-        role: active.role,
-      })
+    ? await getCachedConnectedAccountCounts(active.organization.id, active.role)
     : { connected: 0, reauthRequired: 0, disconnected: 0 };
 
   const hasConnectedAccounts = accountCounts.connected > 0;

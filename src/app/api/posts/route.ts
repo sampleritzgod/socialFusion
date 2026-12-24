@@ -41,12 +41,22 @@ export async function GET(request: NextRequest) {
 
   const db = getDb();
   const ctx = { organizationId: apiCtx.organizationId, role: apiCtx.role };
-  const [items, summary] = await Promise.all([
-    listWorkspacePosts(db, ctx, parsed.data),
-    getWorkspacePostSummary(db, ctx),
-  ]);
+  try {
+    const [items, summary] = await Promise.all([
+      listWorkspacePosts(db, ctx, parsed.data),
+      getWorkspacePostSummary(db, ctx),
+    ]);
 
-  return NextResponse.json({ items, summary }, { status: 200, headers: NO_STORE_HEADERS });
+    return NextResponse.json({ items, summary }, { status: 200, headers: NO_STORE_HEADERS });
+  } catch (err) {
+    console.error("GET /api/posts failed", {
+      name: err instanceof Error ? err.name : "UnknownError",
+    });
+    return NextResponse.json(
+      { error: "Could not load posts." },
+      { status: 500, headers: NO_STORE_HEADERS },
+    );
+  }
 }
 
 export async function POST(request: NextRequest) {

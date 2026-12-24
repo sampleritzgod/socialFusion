@@ -2,12 +2,12 @@ import { connection } from "next/server";
 import { Building2 } from "lucide-react";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageHeader } from "@/components/shared/page-header";
+import { PostStatus } from "@/generated/prisma/enums";
 import { getOrgContext } from "@/lib/dal";
 import { getDb } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { listWorkspaceMedia } from "@/services/media/media-service";
 import {
-  getWorkspacePostSummary,
   listEligibleSocialAccounts,
   listWorkspacePosts,
 } from "@/services/posts/post-service";
@@ -44,12 +44,18 @@ export async function PostsView({
     role: active.role,
   };
 
-  const [initialPosts, initialSummary, eligibleAccounts, workspaceMedia] = await Promise.all([
+  const [initialPosts, eligibleAccounts, workspaceMedia] = await Promise.all([
     listWorkspacePosts(db, ctx),
-    getWorkspacePostSummary(db, ctx),
     listEligibleSocialAccounts(db, ctx),
     listWorkspaceMedia(db, ctx),
   ]);
+
+  const initialSummary = {
+    totalCount: initialPosts.length,
+    draftCount: initialPosts.filter((p) => p.status === PostStatus.DRAFT).length,
+    plannedCount: initialPosts.filter((p) => p.plannedForIso !== null).length,
+    withMediaCount: initialPosts.filter((p) => p.media.length > 0).length,
+  };
 
   const canCreate = can(active.role, "post:write");
   const canManage = can(active.role, "post:manage");
