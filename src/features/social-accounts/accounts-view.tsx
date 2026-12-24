@@ -38,7 +38,9 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_state: "OAuth state validation failed. Please start the connection again.",
   expired_state: "The authorization session expired or was already used. Please try again.",
   no_facebook_pages:
-    "No manageable Facebook Pages were returned. Make sure your Facebook account manages at least one Page and grant page list access.",
+    "No manageable Facebook Pages were returned. In Facebook's authorization dialog, click 'Edit previous settings' and select your Page (or choose 'Opt in to all current and future Pages'), then try again.",
+  facebook_publish_scope_denied:
+    "Facebook did not grant pages_manage_posts permission. Confirm pages_manage_posts is added under Use cases in your Meta App Dashboard and approve it during Facebook sign-in. Your existing connection was preserved.",
   facebook_exchange_failed:
     "We couldn't complete Facebook Page authentication with Meta. Verify app credentials, redirect URI, and app roles.",
   instagram_exchange_failed:

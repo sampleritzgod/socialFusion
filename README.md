@@ -36,7 +36,7 @@ A multi-tenant SaaS workspace for planning, reviewing, scheduling, and tracking 
 - **Framework:** Next.js 16.4.6 (App Router, Cache Components, Partial Prefetching), React 19.3.0, TypeScript (strict)
 - **UI:** Tailwind CSS 4.3.3, Radix/shadcn-style components, Lucide, Recharts (installed; no charts wired yet)
 - **Forms & validation:** React Hook Form, Zod 4
-- **Database & ORM:** PostgreSQL 16 (local Docker Compose), Prisma 7.10.1 (`@prisma/adapter-pg`)
+- **Database & ORM:** Neon PostgreSQL, Prisma 7.10.1 (`@prisma/adapter-pg`). Docker PostgreSQL is optional and used only for isolated integration tests.
 - **Authentication:** Auth.js v5 (`next-auth@5.0.0-beta.32`) Credentials provider with JWT sessions (7-day `maxAge`), `bcryptjs` (cost 12)
 - **Testing & tooling:** Vitest 5, ESLint 9, npm
 - **Conditional / optional (not integrated):** Redis + BullMQ (only if deployment and workflow justify a persistent worker), Cloudinary (optional media storage)
@@ -44,24 +44,24 @@ A multi-tenant SaaS workspace for planning, reviewing, scheduling, and tracking 
 ## Prerequisites
 - Node.js 20.19+ (developed and verified on Node 24)
 - npm 10+
-- PostgreSQL 14+ (or Docker Desktop for the bundled `docker-compose.yml` running `postgres:16-alpine`)
+- A Neon project and pooled PostgreSQL connection string for the application database
+- Docker Desktop only when running the PostgreSQL integration tests locally
 
 ## Local Setup & Verified Database Commands
 ```bash
 npm install                       # installs dependencies and runs `prisma generate`
-cp .env.example .env              # fill in local development values (never commit .env)
+cp .env.example .env              # set the Neon DATABASE_URL and local development values
 ```
 Required in `.env`:
-- `DATABASE_URL` — PostgreSQL connection string (e.g., `postgresql://socialfusion:<password>@localhost:5432/socialfusion?schema=public`)
-- `POSTGRES_USER` and `POSTGRES_PASSWORD` — used by `docker-compose.yml`
+- `DATABASE_URL` — Neon pooled PostgreSQL connection string (`sslmode=require`)
 - `AUTH_SECRET` — generate with `npx auth secret` (or `openssl rand -base64 32`)
 - `DEMO_MODE_ALLOWED` — defaults to `"true"`
+- `TEST_DATABASE_URL` — optional local `socialfusion_test` URL for PostgreSQL integration tests; never point it at application data
 
-Start local PostgreSQL and verify the committed migrations (`20261207000000_init` and `20261221000000_enforce_media_post_same_org`):
+The app and Prisma CLI use Neon through `DATABASE_URL`. Check the committed migrations and apply any that are pending:
 ```bash
-docker compose up -d
 npx prisma migrate status
-npm run db:deploy                 # applies committed migrations (verified on local PostgreSQL 16)
+npm run db:deploy
 npx prisma migrate status         # confirms "Database schema is up to date!"
 ```
 > `prisma.config.ts` loads `.env` via Node's built-in `process.loadEnvFile` when present (without overriding exported shell variables) so Prisma 7 CLI commands work locally while offline `npm run db:generate` still works without `.env`.
@@ -80,7 +80,7 @@ npx prisma migrate status         # confirms "Database schema is up to date!"
 | `npm run db:deploy` | Apply committed migrations |
 | `npm run db:studio` | Open Prisma Studio |
 
-> Integration tests use a dedicated local `socialfusion_test` database guarded by `tests/helpers/test-db.ts` (refuses non-`localhost`/`127.0.0.1` hosts and non-`*_test` database names). Never point tests at a database containing real user data.
+> Integration tests use a dedicated local `socialfusion_test` database guarded by `tests/helpers/test-db.ts` (refuses non-`localhost`/`127.0.0.1` hosts and non-`*_test` database names). Start the optional Docker PostgreSQL service only when you need to run those integration tests. Never point tests at Neon application data.
 
 ## Current Implementation Status (21 Dec 2026, `main`)
 
