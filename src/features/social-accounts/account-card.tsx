@@ -120,7 +120,7 @@ export function AccountCard({
     <>
       <Card
         className={cn(
-          "h-full gap-4 p-5 hover:border-primary/25 dark:hover:border-[#5EBE97]/25",
+          "h-full min-w-0 gap-4 p-5 hover:border-primary/25 dark:hover:border-[#5EBE97]/25",
           isDisconnected && "opacity-90",
         )}
       >
@@ -183,38 +183,44 @@ export function AccountCard({
           </p>
         ) : null}
 
-        <dl className="mt-auto grid gap-1.5 border-t border-border pt-3 text-xs text-muted-foreground">
-          <div className="flex items-center justify-between gap-2">
-            <dt>Provider ID</dt>
-            <dd className="truncate font-mono text-[11px] text-foreground/85">
+        <dl className="mt-auto grid min-w-0 gap-1.5 border-t border-border pt-3 text-xs text-muted-foreground">
+          <div className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] items-center gap-2">
+            <dt className="shrink-0">Provider ID</dt>
+            <dd className="min-w-0 truncate text-right font-mono text-[11px] text-foreground/85">
               {account.platformAccountId}
             </dd>
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <dt>Last verified</dt>
-            <dd className="tabular-nums">{account.lastVerifiedAtLabel ?? "Not verified"}</dd>
+          <div className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] items-center gap-2">
+            <dt className="shrink-0">Last verified</dt>
+            <dd className="min-w-0 truncate text-right tabular-nums">
+              {account.lastVerifiedAtLabel ?? "Not verified"}
+            </dd>
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <dt>Token expiry</dt>
-            <dd className="tabular-nums">
+          <div className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] items-center gap-2">
+            <dt className="shrink-0">Token expiry</dt>
+            <dd className="min-w-0 truncate text-right tabular-nums">
               {isDisconnected
                 ? "Cleared"
                 : account.tokenExpiresAtLabel ?? (account.platform === "FACEBOOK" ? "No fixed expiry" : "—")}
             </dd>
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <dt>Scopes</dt>
-            <dd className="truncate">{account.scopes.length > 0 ? account.scopes.join(", ") : "—"}</dd>
+          <div className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] items-center gap-2">
+            <dt className="shrink-0">Scopes</dt>
+            <dd className="min-w-0 truncate text-right">
+              {account.scopes.length > 0 ? account.scopes.join(", ") : "—"}
+            </dd>
           </div>
           {account.platform === "FACEBOOK" && account.pageTasks.length > 0 ? (
-            <div className="flex items-center justify-between gap-2">
-              <dt>Page tasks</dt>
-              <dd className="truncate font-mono text-[11px]">{account.pageTasks.join(", ")}</dd>
+            <div className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] items-center gap-2">
+              <dt className="shrink-0">Page tasks</dt>
+              <dd className="min-w-0 truncate text-right font-mono text-[11px]">
+                {account.pageTasks.join(", ")}
+              </dd>
             </div>
           ) : null}
-          <div className="flex items-center justify-between gap-2">
-            <dt>Connected by</dt>
-            <dd className="truncate">{account.addedByLabel}</dd>
+          <div className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] items-center gap-2">
+            <dt className="shrink-0">Connected by</dt>
+            <dd className="min-w-0 truncate text-right">{account.addedByLabel}</dd>
           </div>
         </dl>
 
