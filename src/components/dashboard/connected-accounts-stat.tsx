@@ -2,9 +2,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { Link2 } from "lucide-react";
 import { StatCard } from "@/components/shared/stat-card";
-import { getOrgContext } from "@/lib/dal";
-import { getDb } from "@/lib/db";
-import { countConnectedSocialAccounts } from "@/services/social-accounts/social-account-service";
+import { getCachedConnectedAccountCounts, getOrgContext } from "@/lib/dal";
 
 /** Reads verified workspace-scoped live connected account counts; render inside <Suspense>. */
 export async function ConnectedAccountsStat() {
@@ -25,10 +23,7 @@ export async function ConnectedAccountsStat() {
     );
   }
 
-  const counts = await countConnectedSocialAccounts(getDb(), {
-    organizationId: active.organization.id,
-    role: active.role,
-  });
+  const counts = await getCachedConnectedAccountCounts(active.organization.id, active.role);
 
   const statusLabel =
     counts.reauthRequired > 0

@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse, type NextRequest } from "next/server";
 import { getApiTenantContext } from "@/lib/dal";
 import { getDb } from "@/lib/db";
@@ -39,12 +40,22 @@ export async function GET(request: NextRequest) {
 
   const db = getDb();
   const ctx = { organizationId: apiCtx.organizationId, role: apiCtx.role };
-  const [items, summary] = await Promise.all([
-    listWorkspaceMedia(db, ctx, parsed.data),
-    getWorkspaceMediaSummary(db, ctx),
-  ]);
+  try {
+    const [items, summary] = await Promise.all([
+      listWorkspaceMedia(db, ctx, parsed.data),
+      getWorkspaceMediaSummary(db, ctx),
+    ]);
 
-  return NextResponse.json({ items, summary }, { status: 200, headers: NO_STORE_HEADERS });
+    return NextResponse.json({ items, summary }, { status: 200, headers: NO_STORE_HEADERS });
+  } catch (err) {
+    console.error("GET /api/media failed", {
+      name: err instanceof Error ? err.name : "UnknownError",
+    });
+    return NextResponse.json(
+      { error: "Could not load media library." },
+      { status: 500, headers: NO_STORE_HEADERS },
+    );
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -110,6 +121,9 @@ export async function POST(request: NextRequest) {
       },
     );
 
+    revalidatePath("/media");
+    revalidatePath("/posts");
+    revalidatePath("/calendar");
     return NextResponse.json({ item }, { status: 201, headers: NO_STORE_HEADERS });
   } catch (err) {
     if (err instanceof MediaValidationError) {

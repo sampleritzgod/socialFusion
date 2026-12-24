@@ -36,6 +36,9 @@ export async function createWorkspaceAction(_prev: FormState, formData: FormData
   await rememberActiveOrg(org.id);
   revalidatePath("/dashboard");
   revalidatePath("/accounts");
+  revalidatePath("/posts");
+  revalidatePath("/media");
+  revalidatePath("/calendar");
   return { ok: true };
 }
 
@@ -50,4 +53,7 @@ export async function switchWorkspaceAction(formData: FormData) {
   await rememberActiveOrg(parsed.data.organizationId);
   revalidatePath("/dashboard");
   revalidatePath("/accounts");
+  revalidatePath("/posts");
+  revalidatePath("/media");
+  revalidatePath("/calendar");
 }

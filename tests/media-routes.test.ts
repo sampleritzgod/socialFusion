@@ -11,6 +11,10 @@ const mocks = vi.hoisted(() => ({
   readWorkspaceMediaFile: vi.fn(),
 }));
 
+vi.mock("next/cache", () => ({
+  revalidatePath: vi.fn(),
+}));
+
 vi.mock("@/lib/dal", () => ({
   getApiTenantContext: mocks.getApiTenantContext,
 }));

@@ -3,9 +3,11 @@ import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
+import type { OrgRole } from "@/generated/prisma/enums";
 import { getDb } from "@/lib/db";
 import { can, type Permission } from "@/lib/permissions";
 import { parseOrgPreferenceCookie, TenantForbiddenError, TenantNotFoundError } from "@/lib/tenant";
+import { countConnectedSocialAccounts } from "@/services/social-accounts/social-account-service";
 import { getMembershipRole, listMemberships, pickActiveMembership } from "@/services/workspace/workspace-service";
 
 /**
@@ -33,11 +35,16 @@ export async function requireUser() {
 
 export const getOrgContext = cache(async () => {
   const user = await requireUser();
-  const memberships = await listMemberships(getDb(), user.id);
-  const preferred = parseOrgPreferenceCookie((await cookies()).get(ACTIVE_ORG_COOKIE)?.value);
+  const [memberships, cookieStore] = await Promise.all([listMemberships(getDb(), user.id), cookies()]);
+  const preferred = parseOrgPreferenceCookie(cookieStore.get(ACTIVE_ORG_COOKIE)?.value);
   const active = pickActiveMembership(memberships, preferred);
   return { user, memberships, active };
 });
+
+export const getCachedConnectedAccountCounts = cache(
+  async (organizationId: string, role: OrgRole) =>
+    countConnectedSocialAccounts(getDb(), { organizationId, role }),
+);
 
 /**
  * Non-redirecting tenant context resolver for HTTP Route Handlers so API
@@ -46,8 +53,8 @@ export const getOrgContext = cache(async () => {
 export async function getApiTenantContext() {
   const user = await getCurrentUser();
   if (!user) return null;
-  const memberships = await listMemberships(getDb(), user.id);
-  const preferred = parseOrgPreferenceCookie((await cookies()).get(ACTIVE_ORG_COOKIE)?.value);
+  const [memberships, cookieStore] = await Promise.all([listMemberships(getDb(), user.id), cookies()]);
+  const preferred = parseOrgPreferenceCookie(cookieStore.get(ACTIVE_ORG_COOKIE)?.value);
   const active = pickActiveMembership(memberships, preferred);
   if (!active) {
     return { user, active: null as null };

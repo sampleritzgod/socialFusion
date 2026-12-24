@@ -2,7 +2,7 @@ import { connection } from "next/server";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
 import { isGoogleAuthConfigured } from "@/config/env";
-import { getOrgContext } from "@/lib/dal";
+import { getOrgContext, requireUser } from "@/lib/dal";
 import { getDb } from "@/lib/db";
 import { getUserAuthMethods } from "@/services/auth/google-account";
 
@@ -11,8 +11,11 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
   // Defer Auth.js session check (which can mint a CSRF token with crypto.getRandomValues())
   // to request time so it is never prerendered or shared across visitors.
   await connection();
-  const { user, memberships, active } = await getOrgContext();
-  const authMethods = await getUserAuthMethods(getDb(), user.id);
+  const user = await requireUser();
+  const [{ memberships, active }, authMethods] = await Promise.all([
+    getOrgContext(),
+    getUserAuthMethods(getDb(), user.id),
+  ]);
 
   const workspaces = memberships.map((m) => ({
     id: m.organization.id,

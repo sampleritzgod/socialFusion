@@ -49,6 +49,8 @@ function logUnexpectedError(action: string, error: unknown) {
 function revalidateAccountPages() {
   revalidatePath("/accounts");
   revalidatePath("/dashboard");
+  revalidatePath("/posts");
+  revalidatePath("/calendar");
 }
 
 async function resolveManageContext() {

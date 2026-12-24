@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse, type NextRequest } from "next/server";
 import { getApiTenantContext } from "@/lib/dal";
 import { getDb } from "@/lib/db";
@@ -89,6 +90,9 @@ export async function DELETE(
       },
       parsed.data,
     );
+    revalidatePath("/media");
+    revalidatePath("/posts");
+    revalidatePath("/calendar");
     return NextResponse.json({ ok: true }, { status: 200, headers: NO_STORE_HEADERS });
   } catch (err) {
     if (err instanceof MediaInUseError) {
