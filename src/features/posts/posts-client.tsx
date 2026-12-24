@@ -13,8 +13,10 @@ import {
   Plus,
   Search,
   Shield,
+  ShieldCheck,
   Trash2,
   X,
+  XCircle,
 } from "lucide-react";
 import { EmptyState } from "@/components/shared/empty-state";
 import { FormAlert } from "@/components/shared/form-alert";
@@ -69,6 +71,7 @@ export function PostsClient({
   canApprove,
   roleLabel,
   initialOpenComposer,
+  initialStatusFilter = "all",
 }: {
   initialPosts: PostItemDTO[];
   initialSummary: PostSummaryDTO;
@@ -80,6 +83,7 @@ export function PostsClient({
   canApprove: boolean;
   roleLabel: string;
   initialOpenComposer: boolean;
+  initialStatusFilter?: "all" | PostStatusValue;
 }) {
   const router = useRouter();
   const [prevInitialPosts, setPrevInitialPosts] = useState(initialPosts);
@@ -90,7 +94,7 @@ export function PostsClient({
   }
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | PostStatusValue>("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | PostStatusValue>(initialStatusFilter);
   const [platformFilter, setPlatformFilter] = useState<"all" | SupportedPlatform>("all");
 
   const [composerOpen, setComposerOpen] = useState(initialOpenComposer);
@@ -272,13 +276,31 @@ export function PostsClient({
           </p>
           <p className="mt-1 text-xs text-muted-foreground">Saved in workspace, editable</p>
         </div>
-        <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
+        <button
+          type="button"
+          onClick={() =>
+            setStatusFilter((prev) =>
+              prev === "PENDING_APPROVAL" ? "all" : "PENDING_APPROVAL",
+            )
+          }
+          aria-pressed={statusFilter === "PENDING_APPROVAL"}
+          className={cn(
+            "sf-card-surface cursor-pointer rounded-2xl border bg-card p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+            statusFilter === "PENDING_APPROVAL"
+              ? "border-warning/50 ring-1 ring-warning/25"
+              : "border-border hover:border-warning/35",
+          )}
+        >
           <p className="text-xs font-medium text-muted-foreground">Pending approval</p>
           <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
             {summary.pendingApprovalCount}
           </p>
-          <p className="mt-1 text-xs text-muted-foreground">Waiting for Owner/Admin review</p>
-        </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {statusFilter === "PENDING_APPROVAL"
+              ? "Showing pending review queue"
+              : "Waiting for Owner/Admin review"}
+          </p>
+        </button>
         <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
           <p className="text-xs font-medium text-muted-foreground">Approved</p>
           <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
@@ -294,6 +316,31 @@ export function PostsClient({
           <p className="mt-1 text-xs text-muted-foreground">Editorial planning target only</p>
         </div>
       </section>
+
+      {canApprove && summary.pendingApprovalCount > 0 && statusFilter !== "PENDING_APPROVAL" ? (
+        <div
+          role="status"
+          className="sf-enter sf-delay-2 mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning"
+        >
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="size-4 shrink-0" aria-hidden />
+            <span>
+              <strong>{summary.pendingApprovalCount}</strong>{" "}
+              {summary.pendingApprovalCount === 1 ? "post is" : "posts are"} waiting for approval
+              review.
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 border-warning/40 bg-card text-xs text-foreground hover:bg-warning/15"
+            onClick={() => setStatusFilter("PENDING_APPROVAL")}
+          >
+            Review pending
+          </Button>
+        </div>
+      ) : null}
 
       {/* Filters */}
       <section
@@ -450,6 +497,37 @@ export function PostsClient({
                   {post.content}
                 </p>
 
+                {post.status === "REJECTED" ? (() => {
+                  const latestRejection = post.approvals.find((a) => a.decision === "REJECTED");
+                  if (!latestRejection?.comment) return null;
+                  return (
+                    <div
+                      role="note"
+                      className="flex items-start gap-2 rounded-xl border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                    >
+                      <XCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                      <div className="min-w-0">
+                        <p className="font-semibold">
+                          Rejected
+                          {latestRejection.reviewerLabel
+                            ? ` by ${latestRejection.reviewerLabel}`
+                            : ""}
+                        </p>
+                        <p className="mt-0.5 line-clamp-2 whitespace-pre-wrap text-destructive/90">
+                          {latestRejection.comment}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })() : null}
+
+                {post.status === "APPROVED" ? (
+                  <div className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-success/25 bg-success/10 px-2.5 py-1 text-[11px] font-medium text-success">
+                    <CheckCircle2 className="size-3 shrink-0" aria-hidden />
+                    <span>Ready for scheduling (Stage F)</span>
+                  </div>
+                ) : null}
+
                 {post.media.length > 0 ? (
                   <div className="flex items-center gap-2 overflow-hidden">
                     {post.media.slice(0, 4).map((media) => (
@@ -510,13 +588,22 @@ export function PostsClient({
                   <div className="flex items-center gap-1">
                     <Button
                       type="button"
-                      variant="outline"
+                      variant={canApprove && post.status === "PENDING_APPROVAL" ? "default" : "outline"}
                       size="sm"
                       className="h-8 text-xs"
                       onClick={() => setDetailPost(post)}
                     >
-                      <Eye className="size-3.5" aria-hidden />
-                      Details
+                      {canApprove && post.status === "PENDING_APPROVAL" ? (
+                        <>
+                          <ShieldCheck className="size-3.5" aria-hidden />
+                          Review
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="size-3.5" aria-hidden />
+                          Details
+                        </>
+                      )}
                     </Button>
                     {allowEdit ? (
                       <Button

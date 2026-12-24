@@ -2,6 +2,7 @@ import "server-only";
 import { ApprovalDecision, PostStatus } from "@/generated/prisma/enums";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { can } from "@/lib/permissions";
+import { validatePostForTargets } from "@/lib/platform-validation";
 import {
   assertOrgMember,
   assertTenantRecord,
@@ -12,7 +13,14 @@ import {
 } from "@/lib/tenant";
 import { approvePostSchema, rejectPostSchema } from "@/schemas/approval";
 import type { PostItemDTO } from "@/schemas/post";
-import { POST_SELECT, serializePostItem } from "@/services/posts/post-service";
+import {
+  PlatformContentValidationError,
+  POST_SELECT,
+  serializePostItem,
+} from "@/services/posts/post-service";
+
+// Allow remote pooled PostgreSQL (e.g. Neon) sufficient RTT headroom inside atomic transactions.
+const TX_OPTIONS = { maxWait: 10000, timeout: 15000 };
 
 export class InvalidApprovalTransitionError extends Error {
   constructor(message: string) {
@@ -44,7 +52,22 @@ export async function submitPostForApproval(
     const existing = assertTenantRecord(
       await tx.post.findFirst({
         where: scopeRecordByOrg(ctx, postId),
-        select: { id: true, authorId: true, status: true },
+        select: {
+          id: true,
+          authorId: true,
+          status: true,
+          content: true,
+          targets: {
+            select: {
+              socialAccountId: true,
+              contentOverride: true,
+              socialAccount: { select: { platform: true, displayName: true } },
+            },
+          },
+          media: {
+            select: { id: true, name: true, type: true, mimeType: true },
+          },
+        },
       }),
       "Post",
     );
@@ -57,6 +80,23 @@ export async function submitPostForApproval(
       throw new InvalidApprovalTransitionError(
         "Only draft or rejected posts can be submitted for approval.",
       );
+    }
+
+    if (existing.targets.length > 0) {
+      const issues = validatePostForTargets({
+        content: existing.content,
+        targets: existing.targets.map((target) => ({
+          socialAccountId: target.socialAccountId,
+          platform: target.socialAccount.platform,
+          displayName: target.socialAccount.displayName,
+          contentOverride: target.contentOverride,
+        })),
+        media: existing.media,
+      });
+      const errors = issues.filter((issue) => issue.severity === "error");
+      if (errors.length > 0) {
+        throw new PlatformContentValidationError(errors);
+      }
     }
 
     const guarded = await tx.post.updateMany({
@@ -82,7 +122,7 @@ export async function submitPostForApproval(
       where: { organizationId_id: { organizationId: ctx.organizationId, id: existing.id } },
       select: POST_SELECT,
     });
-  });
+  }, TX_OPTIONS);
 
   return serializePostItem(updated);
 }
@@ -143,7 +183,7 @@ export async function withdrawPostFromApproval(
       where: { organizationId_id: { organizationId: ctx.organizationId, id: existing.id } },
       select: POST_SELECT,
     });
-  });
+  }, TX_OPTIONS);
 
   return serializePostItem(updated);
 }
@@ -223,7 +263,7 @@ export async function approveSubmittedPost(
       where: { organizationId_id: { organizationId: ctx.organizationId, id: existing.id } },
       select: POST_SELECT,
     });
-  });
+  }, TX_OPTIONS);
 
   return serializePostItem(updated);
 }
@@ -303,7 +343,7 @@ export async function rejectSubmittedPost(
       where: { organizationId_id: { organizationId: ctx.organizationId, id: existing.id } },
       select: POST_SELECT,
     });
-  });
+  }, TX_OPTIONS);
 
   return serializePostItem(updated);
 }

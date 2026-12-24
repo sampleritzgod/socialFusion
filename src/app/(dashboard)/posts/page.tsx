@@ -7,7 +7,7 @@ export const metadata = { title: "Posts" };
 export default function PostsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ new?: string }>;
+  searchParams: Promise<{ new?: string; status?: string }>;
 }) {
   return (
     <Suspense fallback={<PostsLoading />}>

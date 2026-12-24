@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { CalendarClock, CheckCircle2, FileText, ShieldCheck } from "lucide-react";
+import { CalendarClock, CheckCircle2, FileText } from "lucide-react";
 import { Suspense } from "react";
 import { ConnectedAccountsStat } from "@/components/dashboard/connected-accounts-stat";
 import { GettingStartedCard } from "@/components/dashboard/getting-started-card";
+import { PendingApprovalsStat } from "@/components/dashboard/pending-approvals-stat";
 import { UpcomingPostsCard } from "@/components/dashboard/upcoming-posts-card";
 import { WorkflowOverviewCard } from "@/components/dashboard/workflow-overview-card";
 import { WorkspaceActivityCard } from "@/components/dashboard/workspace-activity-card";
@@ -58,15 +59,9 @@ export default function DashboardPage() {
           hint="No published posts yet — counts real external publishes only"
           className="sf-enter sf-delay-3"
         />
-        <StatCard
-          title="Pending Approvals"
-          value={null}
-          icon={ShieldCheck}
-          tone="warning"
-          statusLabel="Planned"
-          hint="No pending approvals — review workflow arrives next"
-          className="sf-enter sf-delay-4"
-        />
+        <Suspense fallback={<Skeleton className="h-[168px] rounded-2xl" />}>
+          <PendingApprovalsStat />
+        </Suspense>
       </section>
 
       <section

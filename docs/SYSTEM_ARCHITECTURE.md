@@ -4,7 +4,7 @@
 
 This document separates what is **currently implemented** from **planned MVP components** and **conditional/deferred infrastructure**.
 
-## 1. Current Implemented Architecture (`feat/real-google-auth-meta-integrations`)
+## 1. Current Implemented Architecture (`feat/stage-e-approval-workflow`)
 ```mermaid
 flowchart LR
   U[Browser] -->|HTTP/HTTPS| N[Next.js 16 App Router<br/>UI, Server Actions, Route Handlers]
@@ -25,7 +25,12 @@ Two completely separate auth/integration boundaries:
   - Instagram Professional (Business/Creator): `https://www.instagram.com/oauth/authorize` (`instagram_business_basic`) → `api.instagram.com/oauth/access_token` → 60-day `graph.instagram.com/access_token` → `graph.instagram.com/{version}/me` verification (personal accounts rejected).
   - Pinned Graph API version centralized via `META_GRAPH_API_VERSION` (default `v25.0`).
   - Access tokens are encrypted with AES-256-GCM (`TOKEN_ENCRYPTION_KEY`, unique 12-byte IV, 16-byte tag, `organizationId:platform` AAD) and never returned to client components.
-- **Not implemented yet:** publishing scopes/adapters, post composer, media uploads, approval workflow, scheduling engine, calendar, analytics sync, Redis/BullMQ, Cloudinary.
+- **Implemented workflow modules (Stages D1–E):**
+  - **Media Library (`/media`, `/api/media/*`):** Cloudinary signed REST storage (or private local dev `.data/media` fallback; fail-closed `503` in production), JPEG/PNG/WebP up to 10 MB, magic-byte validation, and `409` delete protection for attached assets.
+  - **Posts Composer (`/posts`, `/api/posts/*`):** Base caption + per-target `PostTarget.contentOverride`, documented platform validation (`src/lib/platform-validation.ts`, HTTP `422`), live account connection status badges, Media Library picker, and nullable editorial `Post.plannedFor` date.
+  - **Content Calendar (`/calendar`):** Monthly grid, selected-date panel, unscheduled drafts panel, full status/platform filters, and timezone-safe `YYYY-MM-DD` bucketing.
+  - **Approval Workflow (`/api/posts/[id]/{submit,withdraw,approve,reject}` + `src/services/approvals/approval-service.ts`):** Transactional guarded state machine enforcing `DRAFT | REJECTED → PENDING_APPROVAL → APPROVED | REJECTED` (plus `withdraw` to `DRAFT` deleting only undecided `PENDING` rows), platform validation gate on submit (`422`), mandatory rejection comment, double-approval and `CANCELLED`-post rejection (`409`), forged `reviewerId`/`organizationId` prevention, automatic reset to `DRAFT` on material edit of `APPROVED`/`REJECTED` posts while preserving historical `Approval` rows, and live dashboard `Pending Approvals` count linked to `/posts?status=PENDING_APPROVAL`.
+- **Not implemented yet:** scheduling workers, `PublishAttempt` retry/idempotency tracking, live Meta publishing scopes/calls (`scheduledAt` stays `null` on approval; posts are never marked `PUBLISHED` here), analytics sync, Redis/BullMQ.
 
 ## 2. Planned Target MVP Architecture (Not Yet Implemented)
 ```mermaid

@@ -7,6 +7,7 @@ import { getOrgContext } from "@/lib/dal";
 import { getDb } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { listWorkspaceMedia } from "@/services/media/media-service";
+import { POST_STATUS_VALUES, type PostStatusValue } from "@/schemas/post";
 import {
   listEligibleSocialAccounts,
   listWorkspacePosts,
@@ -17,7 +18,7 @@ import { PostsClient } from "./posts-client";
 export async function PostsView({
   searchParams,
 }: {
-  searchParams: Promise<{ new?: string }>;
+  searchParams: Promise<{ new?: string; status?: string }>;
 }) {
   await connection();
   const [{ active, user }, params] = await Promise.all([getOrgContext(), searchParams]);
@@ -64,6 +65,11 @@ export async function PostsView({
   const canCreate = can(active.role, "post:write");
   const canManage = can(active.role, "post:manage");
   const canApprove = can(active.role, "post:approve");
+  const requestedStatus = params.status?.toUpperCase();
+  const initialStatusFilter: "all" | PostStatusValue =
+    requestedStatus && (POST_STATUS_VALUES as readonly string[]).includes(requestedStatus)
+      ? (requestedStatus as PostStatusValue)
+      : "all";
 
   return (
     <PostsClient
@@ -77,6 +83,7 @@ export async function PostsView({
       canApprove={canApprove}
       roleLabel={active.role.toLowerCase()}
       initialOpenComposer={canCreate && params.new === "1"}
+      initialStatusFilter={initialStatusFilter}
     />
   );
 }

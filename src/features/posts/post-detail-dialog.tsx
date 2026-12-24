@@ -210,6 +210,19 @@ export function PostDetailDialog({
           <div className="grid min-h-0 flex-1 gap-5 overflow-y-auto px-6 py-5">
             {actionError ? <FormAlert>{actionError}</FormAlert> : null}
 
+            {post.status === "APPROVED" ? (
+              <div
+                role="note"
+                className="flex items-start gap-2.5 rounded-xl border border-success/25 bg-success/10 px-4 py-3 text-xs leading-relaxed text-success"
+              >
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden />
+                <p>
+                  Approved and eligible for future scheduling (Stage F). Not yet scheduled or
+                  published automatically.
+                </p>
+              </div>
+            ) : null}
+
             {/* Inline approve / reject panel for reviewers */}
             {canReview && reviewMode !== "none" ? (
               <section className="space-y-3 rounded-xl border border-border bg-secondary/40 p-4">

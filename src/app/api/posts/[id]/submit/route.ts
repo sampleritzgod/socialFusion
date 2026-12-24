@@ -9,6 +9,7 @@ import {
   InvalidApprovalTransitionError,
   submitPostForApproval,
 } from "@/services/approvals/approval-service";
+import { PlatformContentValidationError } from "@/services/posts/post-service";
 
 const NO_STORE_HEADERS = { "Cache-Control": "private, no-store, max-age=0" };
 
@@ -60,6 +61,12 @@ export async function POST(
     revalidatePath("/dashboard");
     return NextResponse.json({ item }, { status: 200, headers: NO_STORE_HEADERS });
   } catch (err) {
+    if (err instanceof PlatformContentValidationError) {
+      return NextResponse.json(
+        { error: err.message, issues: err.issues },
+        { status: 422, headers: NO_STORE_HEADERS },
+      );
+    }
     if (err instanceof InvalidApprovalTransitionError) {
       return NextResponse.json({ error: err.message }, { status: 409, headers: NO_STORE_HEADERS });
     }

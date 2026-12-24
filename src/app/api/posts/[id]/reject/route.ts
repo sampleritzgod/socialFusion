@@ -5,6 +5,7 @@ import { getApiTenantContext } from "@/lib/dal";
 import { getDb } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { TenantForbiddenError, TenantNotFoundError } from "@/lib/tenant";
+import { rejectPostSchema } from "@/schemas/approval";
 import { postIdSchema } from "@/schemas/post";
 import {
   InvalidApprovalTransitionError,
@@ -56,6 +57,14 @@ export async function POST(
     );
   }
 
+  const parsedBody = rejectPostSchema.safeParse(body);
+  if (!parsedBody.success) {
+    return NextResponse.json(
+      { error: parsedBody.error.issues[0]?.message ?? "A rejection reason is required." },
+      { status: 400, headers: NO_STORE_HEADERS },
+    );
+  }
+
   try {
     const item = await rejectSubmittedPost(
       getDb(),
@@ -65,7 +74,7 @@ export async function POST(
         role: apiCtx.role,
       },
       parsedId.data,
-      body,
+      parsedBody.data,
     );
     revalidatePath("/posts");
     revalidatePath("/calendar");

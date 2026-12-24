@@ -13,6 +13,7 @@ import {
   createDraftPost,
   deleteDraftPost,
   getWorkspacePostSummary,
+  PlatformContentValidationError,
   PostNotEditableError,
   updateDraftPost,
 } from "@/services/posts/post-service";
@@ -207,5 +208,152 @@ describe("approval workflow PostgreSQL integration (socialfusion_test)", () => {
     await expect(submitPostForApproval(testDb, s.ownerB, editorDraft.id)).rejects.toBeInstanceOf(
       TenantNotFoundError,
     );
+  });
+
+  it("prevents double approval, cancelled-post conflicts, and invalid state transitions", async () => {
+    const s = await seedFixture();
+
+    const draft = await createDraftPost(testDb, s.editorA, { content: "Draft content" });
+
+    // Invalid transitions from DRAFT.
+    await expect(approveSubmittedPost(testDb, s.ownerA, draft.id)).rejects.toBeInstanceOf(
+      InvalidApprovalTransitionError,
+    );
+    await expect(
+      rejectSubmittedPost(testDb, s.ownerA, draft.id, { comment: "Not submitted yet" }),
+    ).rejects.toBeInstanceOf(InvalidApprovalTransitionError);
+    await expect(withdrawPostFromApproval(testDb, s.editorA, draft.id)).rejects.toBeInstanceOf(
+      InvalidApprovalTransitionError,
+    );
+
+    // Submit & approve once, then verify double approval & re-submit are blocked.
+    await submitPostForApproval(testDb, s.editorA, draft.id);
+    const approved = await approveSubmittedPost(testDb, s.ownerA, draft.id, {
+      comment: "First approval",
+    });
+    expect(approved.approvals).toHaveLength(1);
+    expect((await testDb.post.findUnique({ where: { id: draft.id } }))?.scheduledAt).toBeNull();
+
+    await expect(approveSubmittedPost(testDb, s.adminA, draft.id)).rejects.toBeInstanceOf(
+      InvalidApprovalTransitionError,
+    );
+    await expect(submitPostForApproval(testDb, s.ownerA, draft.id)).rejects.toBeInstanceOf(
+      InvalidApprovalTransitionError,
+    );
+    expect(await testDb.approval.count({ where: { postId: draft.id } })).toBe(1);
+
+    // CANCELLED post cannot be submitted, approved, or rejected.
+    const cancelled = await testDb.post.create({
+      data: {
+        organizationId: s.orgA.id,
+        authorId: s.editorA.userId,
+        content: "Cancelled campaign",
+        status: "CANCELLED",
+      },
+    });
+    await expect(submitPostForApproval(testDb, s.ownerA, cancelled.id)).rejects.toBeInstanceOf(
+      InvalidApprovalTransitionError,
+    );
+    await expect(approveSubmittedPost(testDb, s.ownerA, cancelled.id)).rejects.toBeInstanceOf(
+      InvalidApprovalTransitionError,
+    );
+    await expect(
+      rejectSubmittedPost(testDb, s.ownerA, cancelled.id, { comment: "Cannot reject cancelled" }),
+    ).rejects.toBeInstanceOf(InvalidApprovalTransitionError);
+  });
+
+  it("ignores forged reviewerId/organizationId payloads and blocks invalid platform targets on submit", async () => {
+    const s = await seedFixture();
+
+    const draft = await createDraftPost(testDb, s.editorA, { content: "For review" });
+    await submitPostForApproval(testDb, s.editorA, draft.id);
+
+    const approved = await approveSubmittedPost(testDb, s.adminA, draft.id, {
+      comment: "Verified",
+      reviewerId: s.ownerB.userId,
+      organizationId: s.orgB.id,
+    });
+    expect(approved.approvals[0]?.reviewerId).toBe(s.adminA.userId);
+    const persisted = await testDb.approval.findFirstOrThrow({ where: { postId: draft.id } });
+    expect(persisted.organizationId).toBe(s.orgA.id);
+    expect(persisted.reviewerId).toBe(s.adminA.userId);
+
+    // Draft with an X target whose effective caption exceeds 280 chars cannot be submitted.
+    const xAccount = await testDb.socialAccount.create({
+      data: {
+        organizationId: s.orgA.id,
+        platform: "X",
+        mode: "LIVE",
+        platformAccountId: "x-acct-a",
+        displayName: "Org A X",
+        status: "ACTIVE",
+        lastVerifiedAt: new Date(),
+      },
+    });
+    const overLimitPost = await testDb.post.create({
+      data: {
+        organizationId: s.orgA.id,
+        authorId: s.editorA.userId,
+        content: "x".repeat(281),
+        status: "DRAFT",
+      },
+    });
+    await testDb.postTarget.create({
+      data: {
+        organizationId: s.orgA.id,
+        postId: overLimitPost.id,
+        socialAccountId: xAccount.id,
+        status: "QUEUED",
+      },
+    });
+    await expect(
+      submitPostForApproval(testDb, s.editorA, overLimitPost.id),
+    ).rejects.toBeInstanceOf(PlatformContentValidationError);
+    expect((await testDb.post.findUnique({ where: { id: overLimitPost.id } }))?.status).toBe(
+      "DRAFT",
+    );
+  });
+
+  it("rolls back post status atomically if approval creation fails inside the transaction", async () => {
+    const s = await seedFixture();
+    const draft = await createDraftPost(testDb, s.editorA, { content: "Atomic test" });
+
+    // Force an error after the guarded status update inside $transaction.
+    const realTransaction = testDb.$transaction.bind(testDb);
+    const proxyDb = new Proxy(testDb, {
+      get(target, prop, receiver) {
+        if (prop === "$transaction") {
+          return async (
+            fn: (tx: typeof testDb) => Promise<unknown>,
+            opts?: Parameters<typeof testDb.$transaction>[1],
+          ) => {
+            return realTransaction(async (tx) => {
+              const failingTx = new Proxy(tx, {
+                get(txTarget, txProp, txReceiver) {
+                  if (txProp === "approval") {
+                    return {
+                      create: async () => {
+                        throw new Error("Simulated approval insert failure");
+                      },
+                    };
+                  }
+                  return Reflect.get(txTarget, txProp, txReceiver);
+                },
+              });
+              return fn(failingTx as typeof testDb);
+            }, opts);
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+
+    await expect(submitPostForApproval(proxyDb, s.editorA, draft.id)).rejects.toThrow(
+      "Simulated approval insert failure",
+    );
+
+    // Post must remain DRAFT with zero Approval rows persisted.
+    expect((await testDb.post.findUnique({ where: { id: draft.id } }))?.status).toBe("DRAFT");
+    expect(await testDb.approval.count({ where: { postId: draft.id } })).toBe(0);
   });
 });

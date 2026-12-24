@@ -42,6 +42,7 @@ import {
   rejectPostSchema,
 } from "@/schemas/approval";
 import { InvalidApprovalTransitionError } from "@/services/approvals/approval-service";
+import { PlatformContentValidationError } from "@/services/posts/post-service";
 import { TenantNotFoundError } from "@/lib/tenant";
 
 const OWNER = {
@@ -172,5 +173,47 @@ describe("approval API route handlers", () => {
     );
     expect(ok.status).toBe(200);
     expect(ok.headers.get("Cache-Control")).toContain("no-store");
+  });
+
+  it("returns 422 on submit platform validation error, 400 on blank reject comment, and safe 500 on DB failure", async () => {
+    const issue = {
+      socialAccountId: "a_x",
+      platform: "X" as const,
+      displayName: "Acme X",
+      severity: "error" as const,
+      code: "CAPTION_TOO_LONG" as const,
+      message: "Acme X caption exceeds 280 characters.",
+    };
+
+    mocks.getApiTenantContext.mockResolvedValueOnce(OWNER);
+    mocks.submitPostForApproval.mockRejectedValueOnce(new PlatformContentValidationError([issue]));
+    const unprocessable = await submitPost(
+      new NextRequest("http://localhost:3000/api/posts/p_1/submit", { method: "POST" }),
+      params(),
+    );
+    expect(unprocessable.status).toBe(422);
+    expect(await unprocessable.json()).toEqual({ error: issue.message, issues: [issue] });
+
+    mocks.getApiTenantContext.mockResolvedValueOnce(OWNER);
+    const blankReject = await rejectPost(
+      new NextRequest("http://localhost:3000/api/posts/p_1/reject", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ comment: "   " }),
+      }),
+      params(),
+    );
+    expect(blankReject.status).toBe(400);
+
+    mocks.getApiTenantContext.mockResolvedValueOnce(OWNER);
+    mocks.approveSubmittedPost.mockRejectedValueOnce(new Error("sensitive database connection string"));
+    const serverErr = await approvePost(
+      new NextRequest("http://localhost:3000/api/posts/p_1/approve", { method: "POST" }),
+      params(),
+    );
+    expect(serverErr.status).toBe(500);
+    const errBody = await serverErr.json();
+    expect(errBody).toEqual({ error: "Could not approve post." });
+    expect(JSON.stringify(errBody)).not.toContain("sensitive database");
   });
 });
