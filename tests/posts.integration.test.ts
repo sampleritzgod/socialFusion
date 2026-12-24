@@ -9,6 +9,7 @@ import {
   IneligibleSocialAccountError,
   listEligibleSocialAccounts,
   listWorkspacePosts,
+  PlatformContentValidationError,
   PostNotEditableError,
   updateDraftPost,
 } from "@/services/posts/post-service";
@@ -172,6 +173,7 @@ describe("posts & content composer PostgreSQL integration (socialfusion_test)", 
     const s = await seedFixture();
     const eligible = await listEligibleSocialAccounts(testDb, s.ownerA);
     expect(eligible.map((a) => a.id).sort()).toEqual([s.fbAccountA.id, s.igAccountA.id].sort());
+    expect(eligible.every((a) => a.status === "ACTIVE" && typeof a.lastVerifiedAtIso === "string")).toBe(true);
     expect(JSON.stringify(eligible)).not.toContain("secret-enc-never-leak");
   });
 
@@ -366,5 +368,38 @@ describe("posts & content composer PostgreSQL integration (socialfusion_test)", 
     await expect(deleteDraftPost(testDb, s.ownerA, orgBPost.id)).rejects.toBeInstanceOf(
       TenantNotFoundError,
     );
+  });
+
+  it("enforces Instagram 2,200-character limit on effective caption and allows short override", async () => {
+    const s = await seedFixture();
+    const tooLong = "x".repeat(2201);
+
+    await expect(
+      createDraftPost(testDb, s.ownerA, {
+        content: tooLong,
+        socialAccountIds: [s.igAccountA.id],
+      }),
+    ).rejects.toBeInstanceOf(PlatformContentValidationError);
+
+    const rescued = await createDraftPost(testDb, s.ownerA, {
+      content: tooLong,
+      socialAccountIds: [s.fbAccountA.id, s.igAccountA.id],
+      targetOverrides: {
+        [s.igAccountA.id]: "Concise Instagram caption",
+      },
+    });
+    expect(rescued.targets.find((t) => t.socialAccountId === s.igAccountA.id)?.contentOverride).toBe(
+      "Concise Instagram caption",
+    );
+
+    await expect(
+      updateDraftPost(testDb, s.ownerA, rescued.id, {
+        content: tooLong,
+        socialAccountIds: [s.igAccountA.id],
+        targetOverrides: {
+          [s.igAccountA.id]: "y".repeat(2201),
+        },
+      }),
+    ).rejects.toBeInstanceOf(PlatformContentValidationError);
   });
 });

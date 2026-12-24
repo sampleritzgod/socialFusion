@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -396,19 +397,25 @@ export function CalendarClient({
             })}
           </div>
 
-          <select
-            aria-label="Filter calendar by platform"
-            value={platformFilter}
-            onChange={(e) => setPlatformFilter(e.target.value as "all" | SupportedPlatform)}
-            className="h-9 rounded-[10px] border border-input bg-card px-3 text-xs font-medium text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 focus-visible:outline-none dark:bg-secondary/50"
-          >
-            <option value="all">All platforms</option>
-            {SUPPORTED_PLATFORMS.map((platform) => (
-              <option key={platform} value={platform}>
-                {PLATFORM_META[platform].shortLabel}
-              </option>
-            ))}
-          </select>
+          <div className="relative inline-flex items-center">
+            <select
+              aria-label="Filter calendar by platform"
+              value={platformFilter}
+              onChange={(e) => setPlatformFilter(e.target.value as "all" | SupportedPlatform)}
+              className="h-9 appearance-none rounded-[10px] border border-input bg-card pr-8 pl-3 text-xs leading-none font-medium text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 focus-visible:outline-none dark:bg-secondary/50"
+            >
+              <option value="all">All platforms</option>
+              {SUPPORTED_PLATFORMS.map((platform) => (
+                <option key={platform} value={platform}>
+                  {PLATFORM_META[platform].shortLabel}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="pointer-events-none absolute right-2.5 size-3.5 text-muted-foreground"
+              aria-hidden
+            />
+          </div>
 
           <span className="text-xs text-muted-foreground tabular-nums">
             {plannedInVisibleMonth} planned · {unscheduled.length} unscheduled

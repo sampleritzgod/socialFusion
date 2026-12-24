@@ -19,6 +19,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatAccountHandle, PLATFORM_META } from "@/config/platforms";
 import { MediaPreviewDialog } from "@/features/media/media-preview-dialog";
 import { PlatformIcon } from "@/features/social-accounts/platform-icon";
+import {
+  getEffectiveTargetCaption,
+  PLATFORM_CONSTRAINTS,
+  validatePostForTargets,
+  type PlatformValidationIssue,
+} from "@/lib/platform-validation";
 import { cn } from "@/lib/utils";
 import type { MediaItemDTO } from "@/schemas/media";
 import {
@@ -29,7 +35,7 @@ import {
   type PostItemDTO,
 } from "@/schemas/post";
 import { MediaPickerDialog } from "./media-picker-dialog";
-import { PostStatusBadge } from "./post-status-badge";
+import { AccountConnectionBadge, PostStatusBadge } from "./post-status-badge";
 
 function toDateTimeLocalValue(iso: string | null): string {
   if (!iso) return "";
@@ -122,6 +128,48 @@ export function PostComposerDialog({
     [selectedMediaIds, mediaMap],
   );
 
+  const validationIssues = useMemo(() => {
+    const targets = selectedAccountIds
+      .map((accountId) => {
+        const account = accountMap.get(accountId);
+        if (!account) return null;
+        return {
+          socialAccountId: account.id,
+          platform: account.platform,
+          displayName: account.displayName,
+          contentOverride: targetOverrides[accountId] ?? null,
+        };
+      })
+      .filter((t): t is NonNullable<typeof t> => t !== null);
+
+    return validatePostForTargets({
+      content,
+      targets,
+      media: attachedMedia.map((m) => ({
+        id: m.id,
+        name: m.name,
+        type: m.mimeType.startsWith("video/") ? "VIDEO" : "IMAGE",
+        mimeType: m.mimeType,
+      })),
+    });
+  }, [content, selectedAccountIds, accountMap, targetOverrides, attachedMedia]);
+
+  const issuesByAccount = useMemo(() => {
+    const map = new Map<string, PlatformValidationIssue[]>();
+    for (const issue of validationIssues) {
+      const existing = map.get(issue.socialAccountId) ?? [];
+      existing.push(issue);
+      map.set(issue.socialAccountId, existing);
+    }
+    return map;
+  }, [validationIssues]);
+
+  const blockingErrors = useMemo(
+    () => validationIssues.filter((issue) => issue.severity === "error"),
+    [validationIssues],
+  );
+  const hasBlockingErrors = blockingErrors.length > 0;
+
   function toggleAccount(accountId: string) {
     setSelectedAccountIds((prev) =>
       prev.includes(accountId) ? prev.filter((id) => id !== accountId) : [...prev, accountId],
@@ -155,6 +203,11 @@ export function PostComposerDialog({
         return;
       }
       sanitizedOverrides[accountId] = trimmedOverride.length > 0 ? trimmedOverride : null;
+    }
+
+    if (hasBlockingErrors) {
+      setError(blockingErrors[0]?.message ?? "Fix platform validation errors before saving.");
+      return;
     }
 
     let plannedForIso: string | null = null;
@@ -336,9 +389,12 @@ export function PostComposerDialog({
                             <p className="truncate text-[13px] font-semibold text-foreground">
                               {account.displayName}
                             </p>
-                            <p className="truncate text-[11px] text-muted-foreground">
-                              {handle ?? PLATFORM_META[account.platform].shortLabel}
-                            </p>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                              <p className="truncate text-[11px] text-muted-foreground">
+                                {handle ?? PLATFORM_META[account.platform].shortLabel}
+                              </p>
+                              <AccountConnectionBadge status={account.status} />
+                            </div>
                           </div>
                           <span
                             aria-hidden
@@ -371,20 +427,51 @@ export function PostComposerDialog({
                       {selectedAccountIds.map((accountId) => {
                         const account = accountMap.get(accountId);
                         if (!account) return null;
+                        const constraint = PLATFORM_CONSTRAINTS[account.platform];
                         const overrideValue = targetOverrides[accountId] ?? "";
+                        const usingOverride = overrideValue.trim().length > 0;
+                        const effectiveLength = getEffectiveTargetCaption(
+                          content,
+                          overrideValue,
+                        ).length;
+                        const exceedsLimit = effectiveLength > constraint.maxCaptionLength;
+                        const accountIssues = issuesByAccount.get(accountId) ?? [];
+                        const handle = formatAccountHandle(account.platform, account.handle);
                         const overrideId = `post-override-${accountId}`;
                         return (
-                          <div key={accountId} className="grid gap-1.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <Label
-                                htmlFor={overrideId}
-                                className="inline-flex items-center gap-1.5 text-xs font-medium"
+                          <div
+                            key={accountId}
+                            className="grid gap-1.5 rounded-xl border border-border bg-card/70 p-3"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                <Label
+                                  htmlFor={overrideId}
+                                  className="inline-flex items-center gap-1.5 text-xs font-medium"
+                                >
+                                  <PlatformIcon platform={account.platform} className="size-3.5" />
+                                  <span>{account.displayName}</span>
+                                </Label>
+                                {handle ? (
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {handle}
+                                  </span>
+                                ) : null}
+                                <AccountConnectionBadge status={account.status} />
+                              </div>
+                              <span
+                                className={cn(
+                                  "text-[11px] tabular-nums",
+                                  exceedsLimit
+                                    ? "font-semibold text-destructive"
+                                    : "text-muted-foreground",
+                                )}
                               >
-                                <PlatformIcon platform={account.platform} className="size-3.5" />
-                                <span>{account.displayName}</span>
-                              </Label>
-                              <span className="text-[11px] text-muted-foreground tabular-nums">
-                                {overrideValue.length}/{POST_TARGET_OVERRIDE_MAX}
+                                {effectiveLength.toLocaleString()} /{" "}
+                                {constraint.maxCaptionLength.toLocaleString()}{" "}
+                                <span className="text-[10px]">
+                                  ({usingOverride ? "custom override" : "base caption"})
+                                </span>
                               </span>
                             </div>
                             <Textarea
@@ -400,6 +487,28 @@ export function PostComposerDialog({
                               placeholder={`Optional custom caption for ${PLATFORM_META[account.platform].shortLabel}`}
                               rows={2}
                             />
+                            {accountIssues.length > 0 ? (
+                              <ul className="space-y-1 pt-0.5">
+                                {accountIssues.map((issue) => (
+                                  <li
+                                    key={`${issue.socialAccountId}-${issue.code}`}
+                                    role={issue.severity === "error" ? "alert" : "note"}
+                                    className={cn(
+                                      "flex items-start gap-1.5 text-[11px] leading-snug",
+                                      issue.severity === "error"
+                                        ? "font-medium text-destructive"
+                                        : "text-warning",
+                                    )}
+                                  >
+                                    <AlertTriangle
+                                      className="mt-0.5 size-3 shrink-0"
+                                      aria-hidden
+                                    />
+                                    <span>{issue.message}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : null}
                           </div>
                         );
                       })}

@@ -40,7 +40,7 @@ import { GET as listGet, POST as createPost } from "@/app/api/posts/route";
 import { DELETE as removePost, GET as getPost, PATCH as patchPost } from "@/app/api/posts/[id]/route";
 import { proxy } from "@/proxy";
 import { createDraftPostSchema, POST_CAPTION_MAX, POST_TARGET_OVERRIDE_MAX } from "@/schemas/post";
-import { PostNotEditableError } from "@/services/posts/post-service";
+import { PlatformContentValidationError, PostNotEditableError } from "@/services/posts/post-service";
 import { TenantNotFoundError } from "@/lib/tenant";
 
 const OWNER = {
@@ -175,5 +175,41 @@ describe("posts API route handlers", () => {
       }),
     );
     expect(created.status).toBe(201);
+  });
+
+  it("returns 422 with per-target issues when platform constraints are violated", async () => {
+    const issue = {
+      socialAccountId: "a_ig",
+      platform: "INSTAGRAM" as const,
+      displayName: "Acme IG",
+      severity: "error" as const,
+      code: "CAPTION_TOO_LONG" as const,
+      message: "Acme IG caption exceeds 2,200 characters.",
+    };
+
+    mocks.getApiTenantContext.mockResolvedValueOnce(OWNER);
+    mocks.createDraftPost.mockRejectedValueOnce(new PlatformContentValidationError([issue]));
+    const createRes = await createPost(
+      new NextRequest("http://localhost:3000/api/posts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: "x".repeat(2201), socialAccountIds: ["a_ig"] }),
+      }),
+    );
+    expect(createRes.status).toBe(422);
+    expect(await createRes.json()).toEqual({ error: issue.message, issues: [issue] });
+
+    mocks.getApiTenantContext.mockResolvedValueOnce(OWNER);
+    mocks.updateDraftPost.mockRejectedValueOnce(new PlatformContentValidationError([issue]));
+    const patchRes = await patchPost(
+      new NextRequest("http://localhost:3000/api/posts/p_1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: "x".repeat(2201), socialAccountIds: ["a_ig"] }),
+      }),
+      { params: Promise.resolve({ id: "p_1" }) },
+    );
+    expect(patchRes.status).toBe(422);
+    expect(await patchRes.json()).toEqual({ error: issue.message, issues: [issue] });
   });
 });

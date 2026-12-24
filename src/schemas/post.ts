@@ -137,6 +137,8 @@ export type EligibleSocialAccountDTO = {
   handle: string | null;
   accountType: string | null;
   avatarUrl: string | null;
+  status: "ACTIVE" | "REAUTH_REQUIRED" | "REVOKED" | "DISABLED";
+  lastVerifiedAtIso: string | null;
 };
 
 export type PostTargetDTO = {

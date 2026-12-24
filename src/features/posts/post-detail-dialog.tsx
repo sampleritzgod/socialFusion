@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import {
+  AlertTriangle,
   CalendarDays,
   CheckCircle2,
   Clock,
@@ -28,10 +29,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatAccountHandle, PLATFORM_META } from "@/config/platforms";
 import { MediaPreviewDialog } from "@/features/media/media-preview-dialog";
 import { PlatformIcon } from "@/features/social-accounts/platform-icon";
+import { validatePostForTargets, type PlatformValidationIssue } from "@/lib/platform-validation";
+import { cn } from "@/lib/utils";
 import { APPROVAL_COMMENT_MAX, APPROVAL_REJECT_REASON_MIN } from "@/schemas/approval";
 import type { MediaItemDTO } from "@/schemas/media";
 import type { ApprovalDecisionValue, PostItemDTO } from "@/schemas/post";
-import { PostStatusBadge } from "./post-status-badge";
+import { AccountConnectionBadge, PostStatusBadge } from "./post-status-badge";
 
 const APPROVAL_BADGE_VARIANT: Record<
   ApprovalDecisionValue,
@@ -78,6 +81,28 @@ export function PostDetailDialog({
   >(null);
 
   if (!post) return null;
+
+  const issuesByAccount = new Map<string, PlatformValidationIssue[]>();
+  const validationIssues = validatePostForTargets({
+    content: post.content,
+    targets: post.targets.map((target) => ({
+      socialAccountId: target.socialAccountId,
+      platform: target.platform,
+      displayName: target.displayName,
+      contentOverride: target.contentOverride,
+    })),
+    media: post.media.map((media) => ({
+      id: media.id,
+      name: media.name,
+      type: media.mimeType.startsWith("video/") ? "VIDEO" : "IMAGE",
+      mimeType: media.mimeType,
+    })),
+  });
+  for (const issue of validationIssues) {
+    const existing = issuesByAccount.get(issue.socialAccountId) ?? [];
+    existing.push(issue);
+    issuesByAccount.set(issue.socialAccountId, existing);
+  }
 
   const canSubmit = canEdit && (post.status === "DRAFT" || post.status === "REJECTED");
   const canWithdraw = canEdit && post.status === "PENDING_APPROVAL";
@@ -281,6 +306,7 @@ export function PostDetailDialog({
                 <div className="grid gap-2">
                   {post.targets.map((target) => {
                     const handle = formatAccountHandle(target.platform, target.handle);
+                    const targetIssues = issuesByAccount.get(target.socialAccountId) ?? [];
                     return (
                       <div
                         key={target.id}
@@ -292,6 +318,7 @@ export function PostDetailDialog({
                           <span className="text-muted-foreground">
                             {handle ?? PLATFORM_META[target.platform].shortLabel}
                           </span>
+                          <AccountConnectionBadge status={target.accountStatus} />
                           {target.contentOverride ? (
                             <Badge variant="outline" className="ml-auto text-[10px]">
                               Custom caption
@@ -302,6 +329,24 @@ export function PostDetailDialog({
                           <p className="mt-2 rounded-lg border border-border bg-secondary/35 px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap text-foreground/90">
                             {target.contentOverride}
                           </p>
+                        ) : null}
+                        {targetIssues.length > 0 ? (
+                          <ul className="mt-2 space-y-1">
+                            {targetIssues.map((issue) => (
+                              <li
+                                key={`${issue.socialAccountId}-${issue.code}`}
+                                className={cn(
+                                  "flex items-start gap-1.5 text-[11px] leading-snug",
+                                  issue.severity === "error"
+                                    ? "font-medium text-destructive"
+                                    : "text-warning",
+                                )}
+                              >
+                                <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden />
+                                <span>{issue.message}</span>
+                              </li>
+                            ))}
+                          </ul>
                         ) : null}
                       </div>
                     );

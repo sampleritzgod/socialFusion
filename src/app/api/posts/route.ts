@@ -11,6 +11,7 @@ import {
   getWorkspacePostSummary,
   IneligibleSocialAccountError,
   listWorkspacePosts,
+  PlatformContentValidationError,
 } from "@/services/posts/post-service";
 
 const NO_STORE_HEADERS = { "Cache-Control": "private, no-store, max-age=0" };
@@ -103,6 +104,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: err.issues[0]?.message ?? "Invalid draft input." },
         { status: 400, headers: NO_STORE_HEADERS },
+      );
+    }
+    if (err instanceof PlatformContentValidationError) {
+      return NextResponse.json(
+        { error: err.message, issues: err.issues },
+        { status: 422, headers: NO_STORE_HEADERS },
       );
     }
     if (err instanceof IneligibleSocialAccountError) {

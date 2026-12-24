@@ -54,3 +54,35 @@ export function PostStatusBadge({
     </Badge>
   );
 }
+
+export type AccountConnectionStatusValue = "ACTIVE" | "REAUTH_REQUIRED" | "REVOKED" | "DISABLED";
+
+const ACCOUNT_CONNECTION_META: Record<
+  AccountConnectionStatusValue,
+  { label: string; variant: BadgeVariant; dotClass: string }
+> = {
+  ACTIVE: { label: "Active", variant: "success", dotClass: "bg-success" },
+  REAUTH_REQUIRED: {
+    label: "Reconnect required",
+    variant: "warning",
+    dotClass: "bg-warning",
+  },
+  REVOKED: { label: "Revoked", variant: "destructive", dotClass: "bg-destructive" },
+  DISABLED: { label: "Disabled", variant: "muted", dotClass: "bg-muted-foreground/70" },
+};
+
+export function AccountConnectionBadge({
+  status,
+  className,
+}: {
+  status: AccountConnectionStatusValue;
+  className?: string;
+}) {
+  const meta = ACCOUNT_CONNECTION_META[status];
+  return (
+    <Badge variant={meta.variant} className={cn("gap-1 text-[10px]", className)}>
+      <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", meta.dotClass)} />
+      <span>{meta.label}</span>
+    </Badge>
+  );
+}

@@ -20,6 +20,10 @@ import {
 } from "@/lib/tenant";
 import type { SupportedPlatform } from "@/config/platforms";
 import {
+  validatePostForTargets,
+  type PlatformValidationIssue,
+} from "@/lib/platform-validation";
+import {
   createDraftPostSchema,
   updateDraftPostSchema,
   type EligibleSocialAccountDTO,
@@ -43,6 +47,16 @@ export class IneligibleSocialAccountError extends Error {
   ) {
     super(message);
     this.name = "IneligibleSocialAccountError";
+  }
+}
+
+export class PlatformContentValidationError extends Error {
+  readonly issues: PlatformValidationIssue[];
+
+  constructor(issues: PlatformValidationIssue[]) {
+    super(issues[0]?.message ?? "Post content violates selected platform constraints.");
+    this.name = "PlatformContentValidationError";
+    this.issues = issues;
   }
 }
 
@@ -164,10 +178,21 @@ export async function listEligibleSocialAccounts(
       handle: true,
       accountType: true,
       avatarUrl: true,
+      status: true,
+      lastVerifiedAt: true,
     },
     orderBy: [{ platform: "asc" }, { displayName: "asc" }],
   });
-  return rows;
+  return rows.map((row) => ({
+    id: row.id,
+    platform: row.platform,
+    displayName: row.displayName,
+    handle: row.handle,
+    accountType: row.accountType,
+    avatarUrl: row.avatarUrl,
+    status: row.status,
+    lastVerifiedAtIso: row.lastVerifiedAt ? row.lastVerifiedAt.toISOString() : null,
+  }));
 }
 
 async function assertEligibleLiveAccounts(
@@ -188,6 +213,48 @@ async function assertEligibleLiveAccounts(
   });
   if (eligibleCount !== socialAccountIds.length) {
     throw new IneligibleSocialAccountError();
+  }
+}
+
+async function assertPlatformContentValid(
+  db: Db,
+  ctx: Pick<TenantContext, "organizationId">,
+  input: {
+    content: string;
+    socialAccountIds: readonly string[];
+    targetOverrides: Readonly<Record<string, string | null>>;
+    mediaIds: readonly string[];
+  },
+): Promise<void> {
+  if (input.socialAccountIds.length === 0) return;
+
+  const [accounts, media] = await Promise.all([
+    db.socialAccount.findMany({
+      where: scopeByOrg(ctx, { id: { in: [...input.socialAccountIds] } }),
+      select: { id: true, platform: true, displayName: true },
+    }),
+    input.mediaIds.length > 0
+      ? db.media.findMany({
+          where: scopeByOrg(ctx, { id: { in: [...input.mediaIds] } }),
+          select: { id: true, name: true, type: true, mimeType: true },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const issues = validatePostForTargets({
+    content: input.content,
+    targets: accounts.map((account) => ({
+      socialAccountId: account.id,
+      platform: account.platform,
+      displayName: account.displayName,
+      contentOverride: input.targetOverrides[account.id] ?? null,
+    })),
+    media,
+  });
+
+  const errors = issues.filter((issue) => issue.severity === "error");
+  if (errors.length > 0) {
+    throw new PlatformContentValidationError(errors);
   }
 }
 
@@ -296,9 +363,18 @@ export async function createDraftPost(
   const parsed = createDraftPostSchema.parse(rawInput);
   const plannedForDate = parsed.plannedFor ? new Date(parsed.plannedFor) : null;
 
+  // Atomic transaction options allow remote pooled Postgres (e.g. Neon) enough RTT headroom.
+  const TX_OPTIONS = { maxWait: 10000, timeout: 15000 };
+
   const created = await db.$transaction(async (tx) => {
     await assertEligibleLiveAccounts(tx, ctx, parsed.socialAccountIds);
     await assertOrgMedia(tx, ctx, parsed.mediaIds);
+    await assertPlatformContentValid(tx, ctx, {
+      content: parsed.content,
+      socialAccountIds: parsed.socialAccountIds,
+      targetOverrides: parsed.targetOverrides,
+      mediaIds: parsed.mediaIds,
+    });
 
     const post = await tx.post.create({
       data: {
@@ -333,7 +409,7 @@ export async function createDraftPost(
       where: { organizationId_id: { organizationId: ctx.organizationId, id: post.id } },
       select: POST_SELECT,
     });
-  });
+  }, TX_OPTIONS);
 
   return serializePostItem(created);
 }
@@ -390,6 +466,12 @@ export async function updateDraftPost(
 
     await assertEligibleLiveAccounts(tx, ctx, parsed.socialAccountIds);
     await assertOrgMedia(tx, ctx, parsed.mediaIds);
+    await assertPlatformContentValid(tx, ctx, {
+      content: parsed.content,
+      socialAccountIds: parsed.socialAccountIds,
+      targetOverrides: parsed.targetOverrides,
+      mediaIds: parsed.mediaIds,
+    });
 
     await tx.postTarget.deleteMany({
       where: scopeByOrg(ctx, { postId: existing.id }),
@@ -429,7 +511,7 @@ export async function updateDraftPost(
       },
       select: POST_SELECT,
     });
-  });
+  }, { maxWait: 10000, timeout: 15000 });
 
   return serializePostItem(updated);
 }
