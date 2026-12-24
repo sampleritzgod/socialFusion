@@ -24,6 +24,7 @@ function makePost(overrides: Partial<PostItemDTO>): PostItemDTO {
     authorLabel: "Owner",
     targets: [],
     media: [],
+    approvals: [],
     ...overrides,
   };
 }
@@ -97,6 +98,7 @@ describe("timezone boundary date bucketing & filtering", () => {
           platform: "FACEBOOK",
           displayName: "Page",
           handle: null,
+          contentOverride: null,
           accountStatus: "ACTIVE",
         },
       ],
@@ -111,6 +113,7 @@ describe("timezone boundary date bucketing & filtering", () => {
           platform: "INSTAGRAM",
           displayName: "IG",
           handle: null,
+          contentOverride: null,
           accountStatus: "ACTIVE",
         },
       ],
@@ -121,16 +124,44 @@ describe("timezone boundary date bucketing & filtering", () => {
       status: "APPROVED",
       plannedForIso: "2026-12-30T12:00:00.000Z",
     });
+    const pPending = makePost({
+      id: "p_pend",
+      status: "PENDING_APPROVAL",
+      plannedForIso: "2026-12-30T13:00:00.000Z",
+    });
+    const pRejected = makePost({
+      id: "p_rej",
+      status: "REJECTED",
+      plannedForIso: "2026-12-30T14:00:00.000Z",
+    });
+    const pScheduled = makePost({
+      id: "p_sched",
+      status: "SCHEDULED",
+      plannedForIso: "2026-12-30T16:00:00.000Z",
+    });
 
     const buckets = bucketPostsByLocalDate([pLate, pEarly, pUnscheduled, pApproved], "UTC");
     expect(buckets.unscheduled.map((p) => p.id)).toEqual(["p_un"]);
     expect(buckets.byDate["2026-12-30"].map((p) => p.id)).toEqual(["p_early", "p_app", "p_late"]);
 
+    const allStatuses = [pLate, pEarly, pApproved, pPending, pRejected, pScheduled];
     expect(
-      filterCalendarPosts([pLate, pEarly, pApproved], { status: "DRAFT", platform: "all" }).map(
+      filterCalendarPosts(allStatuses, { status: "DRAFT", platform: "all" }).map((p) => p.id),
+    ).toEqual(["p_late", "p_early"]);
+    expect(
+      filterCalendarPosts(allStatuses, { status: "PENDING_APPROVAL", platform: "all" }).map(
         (p) => p.id,
       ),
-    ).toEqual(["p_late", "p_early"]);
+    ).toEqual(["p_pend"]);
+    expect(
+      filterCalendarPosts(allStatuses, { status: "APPROVED", platform: "all" }).map((p) => p.id),
+    ).toEqual(["p_app"]);
+    expect(
+      filterCalendarPosts(allStatuses, { status: "REJECTED", platform: "all" }).map((p) => p.id),
+    ).toEqual(["p_rej"]);
+    expect(
+      filterCalendarPosts(allStatuses, { status: "SCHEDULED", platform: "all" }).map((p) => p.id),
+    ).toEqual(["p_sched"]);
 
     expect(
       filterCalendarPosts([pLate, pEarly, pApproved], {

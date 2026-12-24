@@ -105,6 +105,7 @@ export async function PATCH(
     );
     revalidatePath("/posts");
     revalidatePath("/calendar");
+    revalidatePath("/dashboard");
     return NextResponse.json({ item }, { status: 200, headers: NO_STORE_HEADERS });
   } catch (err) {
     if (err instanceof ZodError) {
@@ -171,6 +172,7 @@ export async function DELETE(
     );
     revalidatePath("/posts");
     revalidatePath("/calendar");
+    revalidatePath("/dashboard");
     return NextResponse.json({ ok: true }, { status: 200, headers: NO_STORE_HEADERS });
   } catch (err) {
     if (err instanceof PostNotEditableError) {

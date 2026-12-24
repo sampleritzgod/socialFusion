@@ -4,6 +4,7 @@ import { mediaIdSchema, type MediaItemDTO } from "./media";
 
 export const POST_TITLE_MAX = 160;
 export const POST_CAPTION_MAX = 5000;
+export const POST_TARGET_OVERRIDE_MAX = 5000;
 export const POST_MAX_MEDIA = 10;
 export const POST_MAX_TARGETS = 20;
 
@@ -34,6 +35,8 @@ export const POST_STATUS_LABELS: Record<PostStatusValue, string> = {
   FAILED: "Failed",
   CANCELLED: "Cancelled",
 };
+
+export type ApprovalDecisionValue = "PENDING" | "APPROVED" | "REJECTED";
 
 const safeIdSchema = z
   .string()
@@ -79,6 +82,25 @@ const socialAccountIdsSchema = z
   .default([])
   .transform((ids) => [...new Set(ids)]);
 
+const targetOverrideValueSchema = z
+  .union([z.string(), z.null()])
+  .transform((val) => {
+    if (val === null) return null;
+    const trimmed = val.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  })
+  .refine((val) => val === null || val.length <= POST_TARGET_OVERRIDE_MAX, {
+    message: `Platform caption override must be ${POST_TARGET_OVERRIDE_MAX} characters or fewer.`,
+  });
+
+const targetOverridesSchema = z
+  .record(safeIdSchema, targetOverrideValueSchema)
+  .optional()
+  .default({})
+  .refine((rec) => Object.keys(rec).length <= POST_MAX_TARGETS, {
+    message: `Provide at most ${POST_MAX_TARGETS} platform caption overrides.`,
+  });
+
 const mediaIdsSchema = z
   .array(mediaIdSchema)
   .max(POST_MAX_MEDIA, `Attach at most ${POST_MAX_MEDIA} media items.`)
@@ -90,6 +112,7 @@ export const createDraftPostSchema = z.object({
   title: titleSchema,
   content: captionSchema,
   socialAccountIds: socialAccountIdsSchema,
+  targetOverrides: targetOverridesSchema,
   mediaIds: mediaIdsSchema,
   plannedFor: plannedForSchema,
 });
@@ -122,7 +145,20 @@ export type PostTargetDTO = {
   platform: SupportedPlatform;
   displayName: string;
   handle: string | null;
+  contentOverride: string | null;
   accountStatus: "ACTIVE" | "REAUTH_REQUIRED" | "REVOKED" | "DISABLED";
+};
+
+export type PostApprovalDTO = {
+  id: string;
+  decision: ApprovalDecisionValue;
+  comment: string | null;
+  requestedById: string;
+  requestedByLabel: string;
+  reviewerId: string | null;
+  reviewerLabel: string | null;
+  createdAtIso: string;
+  decidedAtIso: string | null;
 };
 
 export type PostItemDTO = {
@@ -137,11 +173,15 @@ export type PostItemDTO = {
   authorLabel: string;
   targets: PostTargetDTO[];
   media: MediaItemDTO[];
+  approvals: PostApprovalDTO[];
 };
 
 export type PostSummaryDTO = {
   totalCount: number;
   draftCount: number;
+  pendingApprovalCount: number;
+  approvedCount: number;
+  rejectedCount: number;
   plannedCount: number;
   withMediaCount: number;
 };

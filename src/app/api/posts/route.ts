@@ -96,6 +96,7 @@ export async function POST(request: NextRequest) {
     );
     revalidatePath("/posts");
     revalidatePath("/calendar");
+    revalidatePath("/dashboard");
     return NextResponse.json({ item }, { status: 201, headers: NO_STORE_HEADERS });
   } catch (err) {
     if (err instanceof ZodError) {

@@ -39,7 +39,7 @@ vi.mock("@/services/posts/post-service", async (importOriginal) => {
 import { GET as listGet, POST as createPost } from "@/app/api/posts/route";
 import { DELETE as removePost, GET as getPost, PATCH as patchPost } from "@/app/api/posts/[id]/route";
 import { proxy } from "@/proxy";
-import { createDraftPostSchema, POST_CAPTION_MAX } from "@/schemas/post";
+import { createDraftPostSchema, POST_CAPTION_MAX, POST_TARGET_OVERRIDE_MAX } from "@/schemas/post";
 import { PostNotEditableError } from "@/services/posts/post-service";
 import { TenantNotFoundError } from "@/lib/tenant";
 
@@ -71,12 +71,33 @@ describe("post schema validation", () => {
       createDraftPostSchema.safeParse({
         content: "Valid",
         socialAccountIds: ["acc_1", "acc_1"],
+        targetOverrides: { acc_1: "  Custom IG caption  " },
         mediaIds: ["m_1", "m_1"],
       }),
     ).toMatchObject({
       success: true,
-      data: { socialAccountIds: ["acc_1"], mediaIds: ["m_1"], plannedFor: null },
+      data: {
+        socialAccountIds: ["acc_1"],
+        targetOverrides: { acc_1: "Custom IG caption" },
+        mediaIds: ["m_1"],
+        plannedFor: null,
+      },
     });
+    expect(
+      createDraftPostSchema.safeParse({
+        content: "Valid",
+        targetOverrides: { acc_1: "   " },
+      }),
+    ).toMatchObject({
+      success: true,
+      data: { targetOverrides: { acc_1: null } },
+    });
+    expect(
+      createDraftPostSchema.safeParse({
+        content: "Valid",
+        targetOverrides: { acc_1: "x".repeat(POST_TARGET_OVERRIDE_MAX + 1) },
+      }).success,
+    ).toBe(false);
   });
 });
 

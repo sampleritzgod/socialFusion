@@ -2,9 +2,8 @@
 
 import { useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { CalendarDays, Check, ImagePlus, Info, Link2, Trash2, X } from "lucide-react";
+import { AlertTriangle, CalendarDays, Check, ImagePlus, Info, Link2, Trash2, X } from "lucide-react";
 import { FormAlert } from "@/components/shared/form-alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -24,11 +23,13 @@ import { cn } from "@/lib/utils";
 import type { MediaItemDTO } from "@/schemas/media";
 import {
   POST_CAPTION_MAX,
+  POST_TARGET_OVERRIDE_MAX,
   POST_TITLE_MAX,
   type EligibleSocialAccountDTO,
   type PostItemDTO,
 } from "@/schemas/post";
 import { MediaPickerDialog } from "./media-picker-dialog";
+import { PostStatusBadge } from "./post-status-badge";
 
 function toDateTimeLocalValue(iso: string | null): string {
   if (!iso) return "";
@@ -68,6 +69,17 @@ export function PostComposerDialog({
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>(
     editingPost?.targets.map((t) => t.socialAccountId) ?? [],
   );
+  const [targetOverrides, setTargetOverrides] = useState<Record<string, string>>(() => {
+    const initial: Record<string, string> = {};
+    if (editingPost) {
+      for (const target of editingPost.targets) {
+        if (target.contentOverride) {
+          initial[target.socialAccountId] = target.contentOverride;
+        }
+      }
+    }
+    return initial;
+  });
   const [selectedMediaIds, setSelectedMediaIds] = useState<string[]>(
     editingPost?.media.map((m) => m.id) ?? [],
   );
@@ -95,6 +107,12 @@ export function PostComposerDialog({
     }
     return map;
   }, [workspaceMedia, editingPost]);
+
+  const accountMap = useMemo(() => {
+    const map = new Map<string, EligibleSocialAccountDTO>();
+    for (const a of eligibleAccounts) map.set(a.id, a);
+    return map;
+  }, [eligibleAccounts]);
 
   const attachedMedia = useMemo(
     () =>
@@ -128,6 +146,17 @@ export function PostComposerDialog({
       return;
     }
 
+    const sanitizedOverrides: Record<string, string | null> = {};
+    for (const accountId of selectedAccountIds) {
+      const rawOverride = targetOverrides[accountId] ?? "";
+      const trimmedOverride = rawOverride.trim();
+      if (trimmedOverride.length > POST_TARGET_OVERRIDE_MAX) {
+        setError(`Platform caption override must be ${POST_TARGET_OVERRIDE_MAX} characters or fewer.`);
+        return;
+      }
+      sanitizedOverrides[accountId] = trimmedOverride.length > 0 ? trimmedOverride : null;
+    }
+
     let plannedForIso: string | null = null;
     if (plannedLocal.trim()) {
       plannedForIso = fromDateTimeLocalValue(plannedLocal);
@@ -148,6 +177,7 @@ export function PostComposerDialog({
           title: title.trim() || null,
           content: trimmedCaption,
           socialAccountIds: selectedAccountIds,
+          targetOverrides: sanitizedOverrides,
           mediaIds: selectedMediaIds,
           plannedFor: plannedForIso,
         }),
@@ -170,25 +200,53 @@ export function PostComposerDialog({
   }
 
   const captionLength = content.length;
+  const resetsApprovalOnSave =
+    editingPost?.status === "APPROVED" || editingPost?.status === "REJECTED";
 
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => !submitting && onOpenChange(next)}>
         <DialogContent className="flex max-h-[90vh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
           <DialogHeader className="border-b border-border px-6 py-4">
-            <div className="flex items-center gap-2 pr-6">
-              <DialogTitle>{editingPost ? "Edit draft" : "New draft"}</DialogTitle>
-              <Badge variant="muted">Draft</Badge>
+            <div className="flex flex-wrap items-center gap-2 pr-6">
+              <DialogTitle>{editingPost ? "Edit post" : "New draft"}</DialogTitle>
+              <PostStatusBadge status={editingPost?.status ?? "DRAFT"} />
             </div>
             <DialogDescription>
-              Compose content, select verified accounts, attach library media, and optionally set an
-              editorial planning date. Saving never approves, schedules, or publishes a post.
+              Compose content, select verified accounts with optional per-platform overrides, attach
+              library media, and optionally set an editorial planning date. Saving never schedules
+              or publishes a post.
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
             <div className="grid min-h-0 flex-1 gap-5 overflow-y-auto px-6 py-5">
               {error ? <FormAlert>{error}</FormAlert> : null}
+
+              {editingPost?.status === "APPROVED" ? (
+                <div
+                  role="note"
+                  className="flex items-start gap-2.5 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs leading-relaxed text-warning"
+                >
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  <p>
+                    Saving changes to an approved post resets its status to <strong>Draft</strong>{" "}
+                    so the updated content can be submitted for re-approval. Previous approval
+                    history is preserved.
+                  </p>
+                </div>
+              ) : editingPost?.status === "REJECTED" ? (
+                <div
+                  role="note"
+                  className="flex items-start gap-2.5 rounded-xl border border-border bg-secondary/45 px-4 py-3 text-xs leading-relaxed text-muted-foreground"
+                >
+                  <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  <p>
+                    Saving changes resets this rejected post to <strong>Draft</strong> so you can
+                    resubmit it for approval. The rejection reason stays in the approval history.
+                  </p>
+                </div>
+              ) : null}
 
               {/* Optional title */}
               <div className="grid gap-1.5">
@@ -210,7 +268,7 @@ export function PostComposerDialog({
               {/* Caption */}
               <div className="grid gap-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <Label htmlFor="post-caption">Caption</Label>
+                  <Label htmlFor="post-caption">Base caption</Label>
                   <span
                     className={cn(
                       "text-[11px] tabular-nums",
@@ -298,6 +356,56 @@ export function PostComposerDialog({
                     })}
                   </div>
                 )}
+
+                {selectedAccountIds.length > 0 ? (
+                  <div className="mt-2 space-y-2.5 rounded-xl border border-border bg-secondary/25 p-3.5">
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-semibold text-foreground">
+                        Per-platform caption overrides (optional)
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Leave blank to use the base caption for an account.
+                      </p>
+                    </div>
+                    <div className="grid gap-3">
+                      {selectedAccountIds.map((accountId) => {
+                        const account = accountMap.get(accountId);
+                        if (!account) return null;
+                        const overrideValue = targetOverrides[accountId] ?? "";
+                        const overrideId = `post-override-${accountId}`;
+                        return (
+                          <div key={accountId} className="grid gap-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <Label
+                                htmlFor={overrideId}
+                                className="inline-flex items-center gap-1.5 text-xs font-medium"
+                              >
+                                <PlatformIcon platform={account.platform} className="size-3.5" />
+                                <span>{account.displayName}</span>
+                              </Label>
+                              <span className="text-[11px] text-muted-foreground tabular-nums">
+                                {overrideValue.length}/{POST_TARGET_OVERRIDE_MAX}
+                              </span>
+                            </div>
+                            <Textarea
+                              id={overrideId}
+                              value={overrideValue}
+                              maxLength={POST_TARGET_OVERRIDE_MAX}
+                              onChange={(e) =>
+                                setTargetOverrides((prev) => ({
+                                  ...prev,
+                                  [accountId]: e.target.value,
+                                }))
+                              }
+                              placeholder={`Optional custom caption for ${PLATFORM_META[account.platform].shortLabel}`}
+                              rows={2}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
               </div>
 
               {/* Media attachments */}
@@ -402,7 +510,13 @@ export function PostComposerDialog({
                 Cancel
               </Button>
               <Button type="submit" disabled={submitting}>
-                {submitting ? "Saving draft…" : editingPost ? "Save changes" : "Save draft"}
+                {submitting
+                  ? "Saving…"
+                  : resetsApprovalOnSave
+                    ? "Save & reset to draft"
+                    : editingPost
+                      ? "Save changes"
+                      : "Save draft"}
               </Button>
             </DialogFooter>
           </form>

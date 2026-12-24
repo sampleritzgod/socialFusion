@@ -34,14 +34,17 @@ import {
 import { PLATFORM_META, SUPPORTED_PLATFORMS, type SupportedPlatform } from "@/config/platforms";
 import { PostComposerDialog } from "@/features/posts/post-composer-dialog";
 import { PostDetailDialog } from "@/features/posts/post-detail-dialog";
+import {
+  POST_STATUS_DOT_CLASSES,
+  PostStatusBadge,
+} from "@/features/posts/post-status-badge";
 import { PlatformIcon } from "@/features/social-accounts/platform-icon";
 import { cn } from "@/lib/utils";
 import type { MediaItemDTO } from "@/schemas/media";
-import {
-  POST_STATUS_LABELS,
-  type EligibleSocialAccountDTO,
-  type PostItemDTO,
-  type PostStatusValue,
+import type {
+  EligibleSocialAccountDTO,
+  PostItemDTO,
+  PostStatusValue,
 } from "@/schemas/post";
 import {
   bucketPostsByLocalDate,
@@ -59,9 +62,16 @@ const WEEKDAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as cons
 const WEEKDAYS_MIN = ["S", "M", "T", "W", "T", "F", "S"] as const;
 
 const STATUS_TABS: { value: "all" | PostStatusValue; label: string }[] = [
-  { value: "all", label: "All posts" },
-  { value: "DRAFT", label: "Drafts" },
+  { value: "all", label: "All" },
+  { value: "DRAFT", label: "Draft" },
+  { value: "PENDING_APPROVAL", label: "Pending" },
+  { value: "APPROVED", label: "Approved" },
+  { value: "REJECTED", label: "Rejected" },
+  { value: "SCHEDULED", label: "Scheduled" },
 ];
+
+const EDITABLE_STATUSES: readonly PostStatusValue[] = ["DRAFT", "REJECTED", "APPROVED"];
+const DELETABLE_STATUSES: readonly PostStatusValue[] = ["DRAFT", "REJECTED"];
 
 const noopSubscribe = () => () => {};
 
@@ -80,6 +90,7 @@ export function CalendarClient({
   currentUserId,
   canCreate,
   canManage,
+  canApprove,
   roleLabel,
 }: {
   initialPosts: PostItemDTO[];
@@ -89,6 +100,7 @@ export function CalendarClient({
   currentUserId: string;
   canCreate: boolean;
   canManage: boolean;
+  canApprove: boolean;
   roleLabel: string;
 }) {
   const router = useRouter();
@@ -106,7 +118,13 @@ export function CalendarClient({
   );
   const todayParts = useMemo(() => parseDateKey(todayKey), [todayKey]);
 
+  const [prevInitialPosts, setPrevInitialPosts] = useState(initialPosts);
   const [posts, setPosts] = useState<PostItemDTO[]>(initialPosts);
+  if (prevInitialPosts !== initialPosts) {
+    setPrevInitialPosts(initialPosts);
+    setPosts(initialPosts);
+  }
+
   const [statusFilter, setStatusFilter] = useState<"all" | PostStatusValue>("all");
   const [platformFilter, setPlatformFilter] = useState<"all" | SupportedPlatform>("all");
 
@@ -161,13 +179,13 @@ export function CalendarClient({
   const selectedDatePosts = byDate[selectedDateKey] ?? [];
 
   function canEditPost(post: PostItemDTO): boolean {
-    if (post.status !== "DRAFT") return false;
+    if (!EDITABLE_STATUSES.includes(post.status)) return false;
     if (canManage) return true;
     return canCreate && post.authorId === currentUserId;
   }
 
   function canDeletePost(post: PostItemDTO): boolean {
-    return canManage && post.status === "DRAFT";
+    return canManage && DELETABLE_STATUSES.includes(post.status);
   }
 
   function handlePrevMonth() {
@@ -210,7 +228,7 @@ export function CalendarClient({
     setSuccessMessage(
       mode === "created"
         ? `Saved draft "${saved.title ?? "Untitled draft"}".`
-        : `Updated draft "${saved.title ?? "Untitled draft"}".`,
+        : `Updated "${saved.title ?? "Untitled draft"}" (saved as Draft).`,
     );
     setPosts((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
     if (detailPost?.id === saved.id) {
@@ -225,6 +243,14 @@ export function CalendarClient({
     router.refresh();
   }
 
+  function handleWorkflowUpdated(updated: PostItemDTO, notice: string) {
+    setErrorMessage(null);
+    setSuccessMessage(notice);
+    setPosts((prev) => [updated, ...prev.filter((p) => p.id !== updated.id)]);
+    setDetailPost(updated);
+    router.refresh();
+  }
+
   async function confirmDelete() {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -235,7 +261,7 @@ export function CalendarClient({
       });
       const payload = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setDeleteError(payload.error ?? "Could not delete draft. Please try again.");
+        setDeleteError(payload.error ?? "Could not delete post. Please try again.");
         return;
       }
       const removedLabel = deleteTarget.title ?? "Untitled draft";
@@ -243,10 +269,10 @@ export function CalendarClient({
       if (detailPost?.id === deleteTarget.id) setDetailPost(null);
       setDeleteTarget(null);
       setErrorMessage(null);
-      setSuccessMessage(`Deleted draft "${removedLabel}".`);
+      setSuccessMessage(`Deleted "${removedLabel}".`);
       router.refresh();
     } catch {
-      setDeleteError("Network error while deleting draft. Please try again.");
+      setDeleteError("Network error while deleting post. Please try again.");
     } finally {
       setDeleting(false);
     }
@@ -257,7 +283,7 @@ export function CalendarClient({
       <div className="sf-enter">
         <PageHeader
           title="Content Calendar"
-          description="View and organize workspace drafts by editorial planning date. Planning dates do not schedule or publish automatically."
+          description="View and organize workspace posts by editorial planning date. Planning dates do not schedule or publish automatically."
           actions={
             canCreate ? (
               <Button type="button" onClick={() => openNewComposer(selectedDateKey)}>
@@ -305,7 +331,7 @@ export function CalendarClient({
       {/* Navigation & Filter Toolbar */}
       <section
         aria-label="Calendar navigation and filters"
-        className="sf-enter sf-delay-1 sf-card-surface mb-5 flex flex-col gap-3 rounded-2xl border border-border bg-card p-3.5 lg:flex-row lg:items-center lg:justify-between"
+        className="sf-enter sf-delay-1 sf-card-surface mb-5 flex flex-col gap-3 rounded-2xl border border-border bg-card p-3.5 xl:flex-row xl:items-center xl:justify-between"
       >
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex items-center gap-1">
@@ -347,7 +373,7 @@ export function CalendarClient({
           <div
             role="group"
             aria-label="Filter calendar by status"
-            className="inline-flex items-center gap-1 rounded-xl border border-border bg-secondary/50 p-1"
+            className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-secondary/50 p-1"
           >
             {STATUS_TABS.map((tab) => {
               const active = statusFilter === tab.value;
@@ -358,7 +384,7 @@ export function CalendarClient({
                   aria-pressed={active}
                   onClick={() => setStatusFilter(tab.value)}
                   className={cn(
-                    "cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-colors",
+                    "cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors",
                     active
                       ? "bg-card text-foreground shadow-[0_1px_2px_rgba(7,29,22,0.08)] dark:bg-[#103227] dark:text-[#5EBE97]"
                       : "text-muted-foreground hover:text-foreground",
@@ -394,11 +420,7 @@ export function CalendarClient({
       <div className="sf-enter sf-delay-2 grid items-start gap-6 lg:grid-cols-12">
         {/* Monthly Grid */}
         <Card className="overflow-hidden p-0 lg:col-span-8">
-          <div
-            role="grid"
-            aria-label={`${monthTitle} content calendar`}
-            className="w-full"
-          >
+          <div role="grid" aria-label={`${monthTitle} content calendar`} className="w-full">
             {/* Weekday headers */}
             <div
               role="row"
@@ -486,8 +508,15 @@ export function CalendarClient({
                                 handleSelectDate(cell.dateKey);
                                 setDetailPost(post);
                               }}
-                              className="flex w-full cursor-pointer items-center gap-1 rounded-md border border-border bg-card px-1.5 py-1 text-left text-[11px] leading-tight text-foreground transition-colors hover:border-primary/40 hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring dark:bg-secondary/65 dark:hover:border-[#5EBE97]/40"
+                              className="flex w-full cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card px-1.5 py-1 text-left text-[11px] leading-tight text-foreground transition-colors hover:border-primary/40 hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring dark:bg-secondary/65 dark:hover:border-[#5EBE97]/40"
                             >
+                              <span
+                                aria-hidden
+                                className={cn(
+                                  "size-1.5 shrink-0 rounded-full",
+                                  POST_STATUS_DOT_CLASSES[post.status],
+                                )}
+                              />
                               {firstPlatform ? (
                                 <PlatformIcon
                                   platform={firstPlatform}
@@ -537,7 +566,7 @@ export function CalendarClient({
                   <CardDescription>
                     {selectedDateKey === todayKey ? "Today · " : ""}
                     {selectedDatePosts.length}{" "}
-                    {selectedDatePosts.length === 1 ? "planned draft" : "planned drafts"}
+                    {selectedDatePosts.length === 1 ? "planned post" : "planned posts"}
                   </CardDescription>
                 </div>
                 {canCreate ? (
@@ -557,7 +586,7 @@ export function CalendarClient({
             <CardContent>
               {selectedDatePosts.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-border bg-secondary/25 px-4 py-6 text-center">
-                  <p className="text-sm font-medium text-foreground">No drafts planned</p>
+                  <p className="text-sm font-medium text-foreground">No posts planned</p>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {canCreate
                       ? "Create a draft for this date or assign an unscheduled draft below."
@@ -575,9 +604,7 @@ export function CalendarClient({
                         <p className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-foreground">
                           {post.title ?? "Untitled draft"}
                         </p>
-                        <Badge variant="muted" className="shrink-0 text-[10px]">
-                          {POST_STATUS_LABELS[post.status]}
-                        </Badge>
+                        <PostStatusBadge status={post.status} className="shrink-0 text-[10px]" />
                       </div>
 
                       <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
@@ -635,15 +662,15 @@ export function CalendarClient({
             </CardContent>
           </Card>
 
-          {/* Unscheduled Drafts Panel */}
+          {/* Unscheduled Posts Panel */}
           <Card>
             <CardHeader className="border-b border-border pb-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="space-y-0.5">
                   <CardTitle className="text-[16px]">Unscheduled drafts</CardTitle>
                   <CardDescription>
-                    Drafts without a planned date yet. Assign a date explicitly to place them on
-                    the calendar.
+                    Posts without a planned date yet. Assign a date explicitly to place them on the
+                    calendar.
                   </CardDescription>
                 </div>
                 <Badge variant="muted" className="shrink-0 tabular-nums">
@@ -657,7 +684,7 @@ export function CalendarClient({
                 <EmptyState
                   icon={FileText}
                   title="No unscheduled drafts"
-                  description="Every matching draft has an editorial planning date, or no drafts have been saved yet."
+                  description="Every matching post has an editorial planning date, or no posts have been saved yet."
                 />
               ) : (
                 <ul className="space-y-3">
@@ -670,9 +697,7 @@ export function CalendarClient({
                         <p className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-foreground">
                           {post.title ?? "Untitled draft"}
                         </p>
-                        <Badge variant="muted" className="shrink-0 text-[10px]">
-                          {POST_STATUS_LABELS[post.status]}
-                        </Badge>
+                        <PostStatusBadge status={post.status} className="shrink-0 text-[10px]" />
                       </div>
                       <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
                         {post.content}
@@ -737,13 +762,19 @@ export function CalendarClient({
         onOpenChange={(next) => {
           if (!next) setDetailPost(null);
         }}
-        canEdit={detailPost ? canEditPost(detailPost) : false}
+        canEdit={
+          detailPost
+            ? canManage || (canCreate && detailPost.authorId === currentUserId)
+            : false
+        }
         canDelete={detailPost ? canDeletePost(detailPost) : false}
+        canApprove={canApprove}
         onEdit={openEditComposer}
         onDelete={(post) => {
           setDeleteError(null);
           setDeleteTarget(post);
         }}
+        onUpdated={handleWorkflowUpdated}
       />
 
       <Dialog
@@ -757,9 +788,9 @@ export function CalendarClient({
       >
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Delete draft &ldquo;{deleteTarget?.title ?? "Untitled draft"}&rdquo;?</DialogTitle>
+            <DialogTitle>Delete &ldquo;{deleteTarget?.title ?? "Untitled draft"}&rdquo;?</DialogTitle>
             <DialogDescription>
-              This permanently removes this draft and its account target links. Any attached images
+              This permanently removes this post and its account target links. Any attached images
               in your Media Library will be preserved.
             </DialogDescription>
           </DialogHeader>
@@ -773,7 +804,7 @@ export function CalendarClient({
               </Button>
             </DialogClose>
             <Button type="button" variant="destructive" disabled={deleting} onClick={confirmDelete}>
-              {deleting ? "Deleting…" : "Delete draft"}
+              {deleting ? "Deleting…" : "Delete post"}
             </Button>
           </DialogFooter>
         </DialogContent>

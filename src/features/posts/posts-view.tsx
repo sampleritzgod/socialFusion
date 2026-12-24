@@ -53,12 +53,17 @@ export async function PostsView({
   const initialSummary = {
     totalCount: initialPosts.length,
     draftCount: initialPosts.filter((p) => p.status === PostStatus.DRAFT).length,
+    pendingApprovalCount: initialPosts.filter((p) => p.status === PostStatus.PENDING_APPROVAL)
+      .length,
+    approvedCount: initialPosts.filter((p) => p.status === PostStatus.APPROVED).length,
+    rejectedCount: initialPosts.filter((p) => p.status === PostStatus.REJECTED).length,
     plannedCount: initialPosts.filter((p) => p.plannedForIso !== null).length,
     withMediaCount: initialPosts.filter((p) => p.media.length > 0).length,
   };
 
   const canCreate = can(active.role, "post:write");
   const canManage = can(active.role, "post:manage");
+  const canApprove = can(active.role, "post:approve");
 
   return (
     <PostsClient
@@ -69,6 +74,7 @@ export async function PostsView({
       currentUserId={user.id}
       canCreate={canCreate}
       canManage={canManage}
+      canApprove={canApprove}
       roleLabel={active.role.toLowerCase()}
       initialOpenComposer={canCreate && params.new === "1"}
     />

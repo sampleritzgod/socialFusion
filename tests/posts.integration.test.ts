@@ -184,6 +184,10 @@ describe("posts & content composer PostgreSQL integration (socialfusion_test)", 
       title: "Launch Teaser",
       content: "Exciting announcement coming soon!",
       socialAccountIds: [s.fbAccountA.id, s.igAccountA.id],
+      targetOverrides: {
+        [s.igAccountA.id]: "Instagram-specific caption",
+        [s.fbAccountA.id]: "   ",
+      },
       mediaIds: [s.mediaA.id],
       plannedFor: planned1,
     });
@@ -191,6 +195,13 @@ describe("posts & content composer PostgreSQL integration (socialfusion_test)", 
     expect(created.status).toBe("DRAFT");
     expect(created.plannedForIso).toBe(planned1);
     expect(created.targets).toHaveLength(2);
+    expect(created.targets.find((t) => t.socialAccountId === s.igAccountA.id)?.contentOverride).toBe(
+      "Instagram-specific caption",
+    );
+    expect(
+      created.targets.find((t) => t.socialAccountId === s.fbAccountA.id)?.contentOverride,
+    ).toBeNull();
+    expect(created.approvals).toEqual([]);
     expect(created.media.map((m) => m.id)).toEqual([s.mediaA.id]);
 
     const rawCreated = await testDb.post.findUnique({ where: { id: created.id } });
@@ -214,7 +225,15 @@ describe("posts & content composer PostgreSQL integration (socialfusion_test)", 
     ).toEqual([created.id]);
 
     const summary = await getWorkspacePostSummary(testDb, s.ownerA);
-    expect(summary).toEqual({ totalCount: 2, draftCount: 2, plannedCount: 1, withMediaCount: 1 });
+    expect(summary).toEqual({
+      totalCount: 2,
+      draftCount: 2,
+      pendingApprovalCount: 0,
+      approvedCount: 0,
+      rejectedCount: 0,
+      plannedCount: 1,
+      withMediaCount: 1,
+    });
 
     // Edit draft keeps status DRAFT and scheduledAt null.
     const updated = await updateDraftPost(testDb, s.adminA, created.id, {
@@ -271,8 +290,24 @@ describe("posts & content composer PostgreSQL integration (socialfusion_test)", 
   it("blocks non-draft edits/deletes, ineligible accounts, and all cross-tenant references", async () => {
     const s = await seedFixture();
 
-    // Non-draft post cannot be edited or deleted.
-    const nonDraft = await testDb.post.create({
+    // PENDING_APPROVAL posts cannot be edited or deleted directly.
+    const pendingPost = await testDb.post.create({
+      data: {
+        organizationId: s.orgA.id,
+        authorId: s.ownerA.userId,
+        content: "Waiting for review",
+        status: "PENDING_APPROVAL",
+      },
+    });
+    await expect(
+      updateDraftPost(testDb, s.ownerA, pendingPost.id, { content: "Changed" }),
+    ).rejects.toBeInstanceOf(PostNotEditableError);
+    await expect(deleteDraftPost(testDb, s.ownerA, pendingPost.id)).rejects.toBeInstanceOf(
+      PostNotEditableError,
+    );
+
+    // APPROVED posts cannot be directly deleted, and editing resets status to DRAFT.
+    const approvedPost = await testDb.post.create({
       data: {
         organizationId: s.orgA.id,
         authorId: s.ownerA.userId,
@@ -280,12 +315,14 @@ describe("posts & content composer PostgreSQL integration (socialfusion_test)", 
         status: "APPROVED",
       },
     });
-    await expect(
-      updateDraftPost(testDb, s.ownerA, nonDraft.id, { content: "Changed" }),
-    ).rejects.toBeInstanceOf(PostNotEditableError);
-    await expect(deleteDraftPost(testDb, s.ownerA, nonDraft.id)).rejects.toBeInstanceOf(
+    await expect(deleteDraftPost(testDb, s.ownerA, approvedPost.id)).rejects.toBeInstanceOf(
       PostNotEditableError,
     );
+    const resetDraft = await updateDraftPost(testDb, s.ownerA, approvedPost.id, {
+      content: "Materially revised",
+    });
+    expect(resetDraft.status).toBe("DRAFT");
+    expect(resetDraft.content).toBe("Materially revised");
 
     // DEMO or REVOKED accounts rejected.
     await expect(

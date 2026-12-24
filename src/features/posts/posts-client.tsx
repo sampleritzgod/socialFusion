@@ -36,20 +36,26 @@ import { PLATFORM_META, SUPPORTED_PLATFORMS, type SupportedPlatform } from "@/co
 import { PlatformIcon } from "@/features/social-accounts/platform-icon";
 import { cn } from "@/lib/utils";
 import type { MediaItemDTO } from "@/schemas/media";
-import {
-  POST_STATUS_LABELS,
-  type EligibleSocialAccountDTO,
-  type PostItemDTO,
-  type PostStatusValue,
-  type PostSummaryDTO,
+import type {
+  EligibleSocialAccountDTO,
+  PostItemDTO,
+  PostStatusValue,
+  PostSummaryDTO,
 } from "@/schemas/post";
 import { PostComposerDialog } from "./post-composer-dialog";
 import { PostDetailDialog } from "./post-detail-dialog";
+import { PostStatusBadge } from "./post-status-badge";
 
 const STATUS_TABS: { value: "all" | PostStatusValue; label: string }[] = [
   { value: "all", label: "All" },
   { value: "DRAFT", label: "Drafts" },
+  { value: "PENDING_APPROVAL", label: "Pending approval" },
+  { value: "APPROVED", label: "Approved" },
+  { value: "REJECTED", label: "Rejected" },
 ];
+
+const EDITABLE_STATUSES: readonly PostStatusValue[] = ["DRAFT", "REJECTED", "APPROVED"];
+const DELETABLE_STATUSES: readonly PostStatusValue[] = ["DRAFT", "REJECTED"];
 
 export function PostsClient({
   initialPosts,
@@ -59,6 +65,7 @@ export function PostsClient({
   currentUserId,
   canCreate,
   canManage,
+  canApprove,
   roleLabel,
   initialOpenComposer,
 }: {
@@ -69,11 +76,18 @@ export function PostsClient({
   currentUserId: string;
   canCreate: boolean;
   canManage: boolean;
+  canApprove: boolean;
   roleLabel: string;
   initialOpenComposer: boolean;
 }) {
   const router = useRouter();
+  const [prevInitialPosts, setPrevInitialPosts] = useState(initialPosts);
   const [posts, setPosts] = useState<PostItemDTO[]>(initialPosts);
+  if (prevInitialPosts !== initialPosts) {
+    setPrevInitialPosts(initialPosts);
+    setPosts(initialPosts);
+  }
+
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | PostStatusValue>("all");
   const [platformFilter, setPlatformFilter] = useState<"all" | SupportedPlatform>("all");
@@ -95,6 +109,9 @@ export function PostsClient({
     return {
       totalCount: posts.length,
       draftCount: posts.filter((p) => p.status === "DRAFT").length,
+      pendingApprovalCount: posts.filter((p) => p.status === "PENDING_APPROVAL").length,
+      approvedCount: posts.filter((p) => p.status === "APPROVED").length,
+      rejectedCount: posts.filter((p) => p.status === "REJECTED").length,
       plannedCount: posts.filter((p) => Boolean(p.plannedForIso)).length,
       withMediaCount: posts.filter((p) => p.media.length > 0).length,
     };
@@ -119,13 +136,13 @@ export function PostsClient({
   }, [posts, searchQuery, statusFilter, platformFilter]);
 
   function canEditPost(post: PostItemDTO): boolean {
-    if (post.status !== "DRAFT") return false;
+    if (!EDITABLE_STATUSES.includes(post.status)) return false;
     if (canManage) return true;
     return canCreate && post.authorId === currentUserId;
   }
 
   function canDeletePost(post: PostItemDTO): boolean {
-    return canManage && post.status === "DRAFT";
+    return canManage && DELETABLE_STATUSES.includes(post.status);
   }
 
   function openNewComposer() {
@@ -145,12 +162,20 @@ export function PostsClient({
     setSuccessMessage(
       mode === "created"
         ? `Saved draft "${saved.title ?? "Untitled draft"}".`
-        : `Updated draft "${saved.title ?? "Untitled draft"}".`,
+        : `Updated "${saved.title ?? "Untitled draft"}" (saved as Draft).`,
     );
     setPosts((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
     if (detailPost?.id === saved.id) {
       setDetailPost(saved);
     }
+    router.refresh();
+  }
+
+  function handleWorkflowUpdated(updated: PostItemDTO, notice: string) {
+    setErrorMessage(null);
+    setSuccessMessage(notice);
+    setPosts((prev) => [updated, ...prev.filter((p) => p.id !== updated.id)]);
+    setDetailPost(updated);
     router.refresh();
   }
 
@@ -164,7 +189,7 @@ export function PostsClient({
       });
       const payload = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setDeleteError(payload.error ?? "Could not delete draft. Please try again.");
+        setDeleteError(payload.error ?? "Could not delete post. Please try again.");
         return;
       }
       const removedLabel = deleteTarget.title ?? "Untitled draft";
@@ -172,10 +197,10 @@ export function PostsClient({
       if (detailPost?.id === deleteTarget.id) setDetailPost(null);
       setDeleteTarget(null);
       setErrorMessage(null);
-      setSuccessMessage(`Deleted draft "${removedLabel}".`);
+      setSuccessMessage(`Deleted "${removedLabel}".`);
       router.refresh();
     } catch {
-      setDeleteError("Network error while deleting draft. Please try again.");
+      setDeleteError("Network error while deleting post. Please try again.");
     } finally {
       setDeleting(false);
     }
@@ -189,7 +214,7 @@ export function PostsClient({
       <div className="sf-enter">
         <PageHeader
           title="Posts"
-          description="Compose, organize, and plan drafts for your workspace social accounts. Drafts are never published automatically."
+          description="Compose, review, and organize content for your workspace social accounts. Approved posts are not published automatically yet."
           actions={
             canCreate ? (
               <Button type="button" onClick={openNewComposer}>
@@ -235,13 +260,30 @@ export function PostsClient({
       ) : null}
 
       {/* Summary metrics */}
-      <section aria-label="Posts summary" className="sf-enter sf-delay-1 mb-6 grid gap-4 sm:grid-cols-3">
+      <section
+        aria-label="Posts summary"
+        className="sf-enter sf-delay-1 mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
+      >
         <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
           <p className="text-xs font-medium text-muted-foreground">Drafts</p>
           <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
             {summary.draftCount}
           </p>
-          <p className="mt-1 text-xs text-muted-foreground">Saved in workspace, not published</p>
+          <p className="mt-1 text-xs text-muted-foreground">Saved in workspace, editable</p>
+        </div>
+        <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
+          <p className="text-xs font-medium text-muted-foreground">Pending approval</p>
+          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
+            {summary.pendingApprovalCount}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">Waiting for Owner/Admin review</p>
+        </div>
+        <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
+          <p className="text-xs font-medium text-muted-foreground">Approved</p>
+          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
+            {summary.approvedCount}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">Reviewed, not published yet</p>
         </div>
         <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
           <p className="text-xs font-medium text-muted-foreground">With planned date</p>
@@ -250,21 +292,14 @@ export function PostsClient({
           </p>
           <p className="mt-1 text-xs text-muted-foreground">Editorial planning target only</p>
         </div>
-        <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
-          <p className="text-xs font-medium text-muted-foreground">With attached media</p>
-          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
-            {summary.withMediaCount}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">Linked from Media Library</p>
-        </div>
       </section>
 
       {/* Filters */}
       <section
         aria-label="Filter posts"
-        className="sf-enter sf-delay-2 mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"
+        className="sf-enter sf-delay-2 mb-5 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between"
       >
-        <div className="relative w-full lg:max-w-sm">
+        <div className="relative w-full xl:max-w-sm">
           <Search
             className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
             aria-hidden
@@ -293,7 +328,7 @@ export function PostsClient({
           <div
             role="group"
             aria-label="Filter by status"
-            className="inline-flex items-center gap-1 rounded-xl border border-border bg-secondary/50 p-1"
+            className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-secondary/50 p-1"
           >
             {STATUS_TABS.map((tab) => {
               const active = statusFilter === tab.value;
@@ -304,7 +339,7 @@ export function PostsClient({
                   aria-pressed={active}
                   onClick={() => setStatusFilter(tab.value)}
                   className={cn(
-                    "cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-colors",
+                    "cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors",
                     active
                       ? "bg-card text-foreground shadow-[0_1px_2px_rgba(7,29,22,0.08)] dark:bg-[#103227] dark:text-[#5EBE97]"
                       : "text-muted-foreground hover:text-foreground",
@@ -344,8 +379,8 @@ export function PostsClient({
             title="No posts yet"
             description={
               canCreate
-                ? "Create your first draft to write a caption, pick verified accounts, attach Media Library images, and set a planning date."
-                : "No drafts have been created in this workspace yet. Ask an Owner, Admin, or Editor to create a draft."
+                ? "Create your first draft to write a caption, pick verified accounts, attach Media Library images, and submit for approval."
+                : "No posts have been created in this workspace yet. Ask an Owner, Admin, or Editor to create a draft."
             }
             action={
               canCreate ? (
@@ -364,7 +399,7 @@ export function PostsClient({
             title="No matching posts"
             description={
               hasFilters
-                ? "No drafts match your current search, status, or platform filters."
+                ? "No posts match your current search, status, or platform filters."
                 : "Try adjusting your filters."
             }
             action={
@@ -401,12 +436,10 @@ export function PostsClient({
                       By {post.authorLabel} · Updated <LocalDateTime iso={post.updatedAtIso} />
                     </p>
                   </div>
-                  <Badge variant={post.status === "DRAFT" ? "muted" : "secondary"} className="shrink-0">
-                    {POST_STATUS_LABELS[post.status]}
-                  </Badge>
+                  <PostStatusBadge status={post.status} className="shrink-0" />
                 </div>
 
-                <p className="line-clamp-3 text-[13.5px] leading-relaxed text-foreground/90 whitespace-pre-wrap">
+                <p className="line-clamp-3 text-[13.5px] leading-relaxed whitespace-pre-wrap text-foreground/90">
                   {post.content}
                 </p>
 
@@ -459,7 +492,8 @@ export function PostsClient({
                     <CalendarDays className="size-3.5" aria-hidden />
                     {post.plannedForIso ? (
                       <>
-                        Planned: <LocalDateTime iso={post.plannedForIso} className="text-foreground/85" />
+                        Planned:{" "}
+                        <LocalDateTime iso={post.plannedForIso} className="text-foreground/85" />
                       </>
                     ) : (
                       "No planned date"
@@ -528,13 +562,19 @@ export function PostsClient({
         onOpenChange={(next) => {
           if (!next) setDetailPost(null);
         }}
-        canEdit={detailPost ? canEditPost(detailPost) : false}
+        canEdit={
+          detailPost
+            ? canManage || (canCreate && detailPost.authorId === currentUserId)
+            : false
+        }
         canDelete={detailPost ? canDeletePost(detailPost) : false}
+        canApprove={canApprove}
         onEdit={openEditComposer}
         onDelete={(post) => {
           setDeleteError(null);
           setDeleteTarget(post);
         }}
+        onUpdated={handleWorkflowUpdated}
       />
 
       <Dialog
@@ -548,9 +588,9 @@ export function PostsClient({
       >
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Delete draft &ldquo;{deleteTarget?.title ?? "Untitled draft"}&rdquo;?</DialogTitle>
+            <DialogTitle>Delete &ldquo;{deleteTarget?.title ?? "Untitled draft"}&rdquo;?</DialogTitle>
             <DialogDescription>
-              This permanently removes this draft and its account target links. Any attached images
+              This permanently removes this post and its account target links. Any attached images
               in your Media Library will be preserved.
             </DialogDescription>
           </DialogHeader>
@@ -564,7 +604,7 @@ export function PostsClient({
               </Button>
             </DialogClose>
             <Button type="button" variant="destructive" disabled={deleting} onClick={confirmDelete}>
-              {deleting ? "Deleting…" : "Delete draft"}
+              {deleting ? "Deleting…" : "Delete post"}
             </Button>
           </DialogFooter>
         </DialogContent>

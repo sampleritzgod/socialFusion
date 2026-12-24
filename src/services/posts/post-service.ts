@@ -31,7 +31,7 @@ import { MEDIA_SELECT, serializeMediaItem } from "@/services/media/media-service
 type Db = PrismaClient | Prisma.TransactionClient;
 
 export class PostNotEditableError extends Error {
-  constructor(message = "Only draft posts can be edited or deleted.") {
+  constructor(message = "Only draft, approved, or rejected posts can be edited.") {
     super(message);
     this.name = "PostNotEditableError";
   }
@@ -46,7 +46,7 @@ export class IneligibleSocialAccountError extends Error {
   }
 }
 
-const POST_SELECT = {
+export const POST_SELECT = {
   id: true,
   organizationId: true,
   authorId: true,
@@ -65,6 +65,7 @@ const POST_SELECT = {
     select: {
       id: true,
       socialAccountId: true,
+      contentOverride: true,
       socialAccount: {
         select: {
           id: true,
@@ -80,11 +81,29 @@ const POST_SELECT = {
     orderBy: { createdAt: "asc" },
     select: MEDIA_SELECT,
   },
+  approvals: {
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      decision: true,
+      comment: true,
+      requestedById: true,
+      reviewerId: true,
+      createdAt: true,
+      decidedAt: true,
+      requestedBy: {
+        select: { name: true, email: true },
+      },
+      reviewer: {
+        select: { name: true, email: true },
+      },
+    },
+  },
 } satisfies Prisma.PostSelect;
 
-type PostRecord = Prisma.PostGetPayload<{ select: typeof POST_SELECT }>;
+export type PostRecord = Prisma.PostGetPayload<{ select: typeof POST_SELECT }>;
 
-function serializePostItem(record: PostRecord): PostItemDTO {
+export function serializePostItem(record: PostRecord): PostItemDTO {
   return {
     id: record.id,
     title: record.title,
@@ -101,9 +120,23 @@ function serializePostItem(record: PostRecord): PostItemDTO {
       platform: target.socialAccount.platform,
       displayName: target.socialAccount.displayName,
       handle: target.socialAccount.handle,
+      contentOverride: target.contentOverride,
       accountStatus: target.socialAccount.status,
     })),
     media: record.media.map(serializeMediaItem),
+    approvals: record.approvals.map((approval) => ({
+      id: approval.id,
+      decision: approval.decision,
+      comment: approval.comment,
+      requestedById: approval.requestedById,
+      requestedByLabel: approval.requestedBy.name ?? approval.requestedBy.email,
+      reviewerId: approval.reviewerId,
+      reviewerLabel: approval.reviewer
+        ? (approval.reviewer.name ?? approval.reviewer.email)
+        : null,
+      createdAtIso: approval.createdAt.toISOString(),
+      decidedAtIso: approval.decidedAt ? approval.decidedAt.toISOString() : null,
+    })),
   };
 }
 
@@ -203,13 +236,32 @@ export async function getWorkspacePostSummary(
   if (!can(ctx.role, "read")) {
     throw new TenantForbiddenError();
   }
-  const [totalCount, draftCount, plannedCount, withMediaCount] = await Promise.all([
+  const [
+    totalCount,
+    draftCount,
+    pendingApprovalCount,
+    approvedCount,
+    rejectedCount,
+    plannedCount,
+    withMediaCount,
+  ] = await Promise.all([
     db.post.count({ where: scopeByOrg(ctx) }),
     db.post.count({ where: scopeByOrg(ctx, { status: PostStatus.DRAFT }) }),
+    db.post.count({ where: scopeByOrg(ctx, { status: PostStatus.PENDING_APPROVAL }) }),
+    db.post.count({ where: scopeByOrg(ctx, { status: PostStatus.APPROVED }) }),
+    db.post.count({ where: scopeByOrg(ctx, { status: PostStatus.REJECTED }) }),
     db.post.count({ where: scopeByOrg(ctx, { plannedFor: { not: null } }) }),
     db.post.count({ where: scopeByOrg(ctx, { media: { some: {} } }) }),
   ]);
-  return { totalCount, draftCount, plannedCount, withMediaCount };
+  return {
+    totalCount,
+    draftCount,
+    pendingApprovalCount,
+    approvedCount,
+    rejectedCount,
+    plannedCount,
+    withMediaCount,
+  };
 }
 
 export async function getWorkspacePostById(
@@ -271,6 +323,7 @@ export async function createDraftPost(
           organizationId: ctx.organizationId,
           postId: post.id,
           socialAccountId,
+          contentOverride: parsed.targetOverrides[socialAccountId] ?? null,
           status: PostTargetStatus.QUEUED,
         })),
       });
@@ -285,9 +338,20 @@ export async function createDraftPost(
   return serializePostItem(created);
 }
 
+const EDITABLE_STATUSES: readonly PostStatus[] = [
+  PostStatus.DRAFT,
+  PostStatus.REJECTED,
+  PostStatus.APPROVED,
+];
+
+const DELETABLE_STATUSES: readonly PostStatus[] = [PostStatus.DRAFT, PostStatus.REJECTED];
+
 /**
- * Updates an eligible draft post (`status: DRAFT`).
- * Owners and Admins may edit any draft; Editors may edit only their own drafts.
+ * Updates a post in DRAFT, REJECTED, or APPROVED status.
+ * PENDING_APPROVAL posts must be withdrawn first.
+ * Editing an APPROVED or REJECTED post resets it to DRAFT (and clears `scheduledAt`)
+ * so material changes require re-approval. Prior Approval records are preserved.
+ * Owners and Admins may edit any eligible post; Editors may edit only their own.
  */
 export async function updateDraftPost(
   db: PrismaClient,
@@ -316,7 +380,11 @@ export async function updateDraftPost(
       throw new TenantForbiddenError("You can only edit drafts you created.");
     }
 
-    if (existing.status !== PostStatus.DRAFT) {
+    if (existing.status === PostStatus.PENDING_APPROVAL) {
+      throw new PostNotEditableError("Withdraw this post from approval before editing.");
+    }
+
+    if (!EDITABLE_STATUSES.includes(existing.status)) {
       throw new PostNotEditableError();
     }
 
@@ -333,19 +401,30 @@ export async function updateDraftPost(
           organizationId: ctx.organizationId,
           postId: existing.id,
           socialAccountId,
+          contentOverride: parsed.targetOverrides[socialAccountId] ?? null,
           status: PostTargetStatus.QUEUED,
         })),
       });
     }
 
-    return tx.post.update({
-      where: { organizationId_id: { organizationId: ctx.organizationId, id: existing.id } },
+    // Guard against concurrent status transitions (e.g. submitted for approval during edit).
+    const guarded = await tx.post.updateMany({
+      where: scopeByOrg(ctx, { id: existing.id, status: existing.status }),
       data: {
         title: parsed.title,
         content: parsed.content,
         status: PostStatus.DRAFT,
         plannedFor: plannedForDate,
         scheduledAt: null,
+      },
+    });
+    if (guarded.count !== 1) {
+      throw new PostNotEditableError("Post status changed while saving. Refresh and try again.");
+    }
+
+    return tx.post.update({
+      where: { organizationId_id: { organizationId: ctx.organizationId, id: existing.id } },
+      data: {
         media: { set: parsed.mediaIds.map((id) => ({ id })) },
       },
       select: POST_SELECT,
@@ -356,7 +435,7 @@ export async function updateDraftPost(
 }
 
 /**
- * Deletes an eligible draft post (`status: DRAFT`). Only Owners and Admins hold
+ * Deletes an eligible post (`DRAFT` or `REJECTED`). Only Owners and Admins hold
  * `post:manage`. Attached Media Library assets are preserved safely.
  */
 export async function deleteDraftPost(
@@ -377,12 +456,12 @@ export async function deleteDraftPost(
       "Post",
     );
 
-    if (existing.status !== PostStatus.DRAFT) {
-      throw new PostNotEditableError("Only draft posts can be deleted.");
+    if (!DELETABLE_STATUSES.includes(existing.status)) {
+      throw new PostNotEditableError("Only draft or rejected posts can be deleted.");
     }
 
     const deleted = await tx.post.deleteMany({
-      where: scopeRecordByOrg(ctx, postId),
+      where: scopeByOrg(ctx, { id: postId, status: { in: [...DELETABLE_STATUSES] } }),
     });
     assertAffectedCount(deleted, "Post");
   });
