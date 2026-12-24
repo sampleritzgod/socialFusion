@@ -9,10 +9,12 @@ import {
   ExternalLink,
   Eye,
   FileText,
+  Globe,
   Image as ImageIcon,
   Pencil,
   Plus,
   Search,
+  Send,
   Shield,
   ShieldCheck,
   Trash2,
@@ -113,6 +115,7 @@ export function PostsClient({
 
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [submittingPostId, setSubmittingPostId] = useState<string | null>(null);
 
   const summary = useMemo(() => {
     if (posts === initialPosts) return initialSummary;
@@ -192,6 +195,32 @@ export function PostsClient({
     router.refresh();
   }
 
+  async function submitDraftForApproval(post: PostItemDTO) {
+    setSubmittingPostId(post.id);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      const res = await fetch(`/api/posts/${encodeURIComponent(post.id)}/submit`, {
+        method: "POST",
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        item?: PostItemDTO;
+      };
+      if (!res.ok || !payload.item) {
+        setErrorMessage(payload.error ?? "Could not submit this draft for approval.");
+        return;
+      }
+      setPosts((prev) => [payload.item!, ...prev.filter((item) => item.id !== post.id)]);
+      setSuccessMessage(`Submitted "${post.title ?? "Untitled draft"}" for approval.`);
+      router.refresh();
+    } catch {
+      setErrorMessage("Network error while submitting this draft for approval.");
+    } finally {
+      setSubmittingPostId(null);
+    }
+  }
+
   async function confirmDelete() {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -227,7 +256,7 @@ export function PostsClient({
       <div className="sf-enter">
         <PageHeader
           title="Posts"
-          description="Compose, review, and organize content for your workspace social accounts. Approved posts are not published automatically yet."
+          description="Submit drafts for approval. After approval, publish them live to connected Facebook Pages."
           actions={
             canCreate ? (
               <Button type="button" onClick={openNewComposer}>
@@ -627,9 +656,27 @@ export function PostsClient({
                   </span>
 
                   <div className="flex items-center gap-1">
+                    {canEditPost(post) && post.status === "DRAFT" ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-8 text-xs"
+                        disabled={submittingPostId !== null}
+                        onClick={() => void submitDraftForApproval(post)}
+                      >
+                        <Send className="size-3.5" aria-hidden />
+                        {submittingPostId === post.id ? "Submitting…" : "Submit"}
+                      </Button>
+                    ) : null}
                     <Button
                       type="button"
-                      variant={canApprove && post.status === "PENDING_APPROVAL" ? "default" : "outline"}
+                      variant={
+                        canApprove && post.status === "PENDING_APPROVAL"
+                          ? "default"
+                          : canPublish && post.status === "APPROVED"
+                            ? "default"
+                            : "outline"
+                      }
                       size="sm"
                       className="h-8 text-xs"
                       onClick={() => setDetailPost(post)}
@@ -638,6 +685,11 @@ export function PostsClient({
                         <>
                           <ShieldCheck className="size-3.5" aria-hidden />
                           Review
+                        </>
+                      ) : canPublish && post.status === "APPROVED" ? (
+                        <>
+                          <Globe className="size-3.5" aria-hidden />
+                          Publish…
                         </>
                       ) : (
                         <>
