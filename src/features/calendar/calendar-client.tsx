@@ -237,12 +237,14 @@ export function CalendarClient({
     setComposerOpen(true);
   }
 
-  function handleSaved(saved: PostItemDTO, mode: "created" | "updated") {
+  function handleSaved(saved: PostItemDTO, mode: "created" | "updated" | "submitted") {
     setErrorMessage(null);
     setSuccessMessage(
-      mode === "created"
-        ? `Saved draft "${saved.title ?? "Untitled draft"}".`
-        : `Updated "${saved.title ?? "Untitled draft"}" (saved as Draft).`,
+      mode === "submitted"
+        ? `Submitted "${saved.title ?? "Untitled draft"}" for approval.`
+        : mode === "created"
+          ? `Saved draft "${saved.title ?? "Untitled draft"}".`
+          : `Updated "${saved.title ?? "Untitled draft"}" (saved as Draft).`,
     );
     setPosts((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
     if (detailPost?.id === saved.id) {
@@ -253,6 +255,14 @@ export function CalendarClient({
       const parsed = parseDateKey(nextDateKey);
       setSelectedDateOverride(nextDateKey);
       setMonthOverride({ year: parsed.year, month: parsed.month });
+    }
+    router.refresh();
+  }
+
+  function handleDraftPersisted(saved: PostItemDTO) {
+    setPosts((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
+    if (detailPost?.id === saved.id) {
+      setDetailPost(saved);
     }
     router.refresh();
   }
@@ -768,6 +778,7 @@ export function CalendarClient({
         eligibleAccounts={eligibleAccounts}
         workspaceMedia={mediaItems}
         onSaved={handleSaved}
+        onDraftPersisted={handleDraftPersisted}
         canUploadMedia={canUploadMedia}
         mediaStorageConfigured={mediaStorageConfigured}
         onMediaUploaded={handleMediaUploaded}

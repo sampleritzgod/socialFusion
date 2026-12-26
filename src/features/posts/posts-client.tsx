@@ -39,7 +39,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { PLATFORM_META, SUPPORTED_PLATFORMS, type SupportedPlatform } from "@/config/platforms";
+import { PLATFORM_META, type SupportedPlatform } from "@/config/platforms";
 import {
   MediaLibraryClient,
   type MediaStorageStatus,
@@ -53,6 +53,7 @@ import type {
   PostStatusValue,
   PostSummaryDTO,
 } from "@/schemas/post";
+import { formatAvailableFilterPlatforms } from "./composer-state";
 import { PostComposerDialog } from "./post-composer-dialog";
 import { PostDetailDialog } from "./post-detail-dialog";
 import { PostStatusBadge } from "./post-status-badge";
@@ -179,6 +180,11 @@ export function PostsClient({
     };
   }, [posts, initialPosts, initialSummary]);
 
+  const availableFilterPlatforms = useMemo(
+    () => formatAvailableFilterPlatforms(eligibleAccounts, posts),
+    [eligibleAccounts, posts],
+  );
+
   const filteredPosts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return posts.filter((post) => {
@@ -219,13 +225,23 @@ export function PostsClient({
     setComposerOpen(true);
   }
 
-  function handleSaved(saved: PostItemDTO, mode: "created" | "updated") {
+  function handleSaved(saved: PostItemDTO, mode: "created" | "updated" | "submitted") {
     setErrorMessage(null);
     setSuccessMessage(
-      mode === "created"
-        ? `Saved draft "${saved.title ?? "Untitled draft"}".`
-        : `Updated "${saved.title ?? "Untitled draft"}" (saved as Draft).`,
+      mode === "submitted"
+        ? `Submitted "${saved.title ?? "Untitled draft"}" for approval.`
+        : mode === "created"
+          ? `Saved draft "${saved.title ?? "Untitled draft"}".`
+          : `Updated "${saved.title ?? "Untitled draft"}" (saved as Draft).`,
     );
+    setPosts((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
+    if (detailPost?.id === saved.id) {
+      setDetailPost(saved);
+    }
+    router.refresh();
+  }
+
+  function handleDraftPersisted(saved: PostItemDTO) {
     setPosts((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
     if (detailPost?.id === saved.id) {
       setDetailPost(saved);
@@ -474,25 +490,27 @@ export function PostsClient({
                 })}
               </div>
 
-              <div className="relative inline-flex items-center">
-                <select
-                  aria-label="Filter by platform"
-                  value={platformFilter}
-                  onChange={(e) => setPlatformFilter(e.target.value as "all" | SupportedPlatform)}
-                  className="h-9 appearance-none rounded-[10px] border border-input bg-card pr-8 pl-3 text-xs leading-none font-medium text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 focus-visible:outline-none dark:bg-secondary/50"
-                >
-                  <option value="all">All platforms</option>
-                  {SUPPORTED_PLATFORMS.map((platform) => (
-                    <option key={platform} value={platform}>
-                      {PLATFORM_META[platform].shortLabel}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  className="pointer-events-none absolute right-2.5 size-3.5 text-muted-foreground"
-                  aria-hidden
-                />
-              </div>
+              {availableFilterPlatforms.length > 0 ? (
+                <div className="relative inline-flex items-center">
+                  <select
+                    aria-label="Filter by platform"
+                    value={platformFilter}
+                    onChange={(e) => setPlatformFilter(e.target.value as "all" | SupportedPlatform)}
+                    className="h-9 appearance-none rounded-[10px] border border-input bg-card pr-8 pl-3 text-xs leading-none font-medium text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 focus-visible:outline-none dark:bg-secondary/50"
+                  >
+                    <option value="all">All platforms</option>
+                    {availableFilterPlatforms.map((platform) => (
+                      <option key={platform} value={platform}>
+                        {PLATFORM_META[platform].shortLabel}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    className="pointer-events-none absolute right-2.5 size-3.5 text-muted-foreground"
+                    aria-hidden
+                  />
+                </div>
+              ) : null}
 
               <span className="text-xs text-muted-foreground tabular-nums">
                 {filteredPosts.length} {filteredPosts.length === 1 ? "post" : "posts"}
@@ -800,6 +818,7 @@ export function PostsClient({
         eligibleAccounts={eligibleAccounts}
         workspaceMedia={mediaItems}
         onSaved={handleSaved}
+        onDraftPersisted={handleDraftPersisted}
         canUploadMedia={canUploadMedia}
         mediaStorageConfigured={mediaStorageStatus.configured}
         onMediaUploaded={handleMediaUploaded}
