@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   CalendarDays,
@@ -18,6 +18,7 @@ import {
   Shield,
   ShieldCheck,
   Trash2,
+  Upload,
   X,
   XCircle,
 } from "lucide-react";
@@ -39,6 +40,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { PLATFORM_META, SUPPORTED_PLATFORMS, type SupportedPlatform } from "@/config/platforms";
+import {
+  MediaLibraryClient,
+  type MediaStorageStatus,
+} from "@/features/media/media-library-client";
 import { PlatformIcon } from "@/features/social-accounts/platform-icon";
 import { cn } from "@/lib/utils";
 import type { MediaItemDTO } from "@/schemas/media";
@@ -75,9 +80,13 @@ export function PostsClient({
   canManage,
   canApprove,
   canPublish,
+  canUploadMedia,
+  canManageMedia,
+  mediaStorageStatus,
   roleLabel,
   initialOpenComposer,
   initialStatusFilter = "all",
+  initialTab = "posts",
 }: {
   initialPosts: PostItemDTO[];
   initialSummary: PostSummaryDTO;
@@ -88,16 +97,30 @@ export function PostsClient({
   canManage: boolean;
   canApprove: boolean;
   canPublish: boolean;
+  canUploadMedia: boolean;
+  canManageMedia: boolean;
+  mediaStorageStatus: MediaStorageStatus;
   roleLabel: string;
   initialOpenComposer: boolean;
   initialStatusFilter?: "all" | PostStatusValue;
+  initialTab?: "posts" | "media";
 }) {
   const router = useRouter();
+  const mediaFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [activeTab, setActiveTab] = useState<"posts" | "media">(initialTab);
   const [prevInitialPosts, setPrevInitialPosts] = useState(initialPosts);
   const [posts, setPosts] = useState<PostItemDTO[]>(initialPosts);
   if (prevInitialPosts !== initialPosts) {
     setPrevInitialPosts(initialPosts);
     setPosts(initialPosts);
+  }
+
+  const [prevWorkspaceMedia, setPrevWorkspaceMedia] = useState(workspaceMedia);
+  const [mediaItems, setMediaItems] = useState<MediaItemDTO[]>(workspaceMedia);
+  if (prevWorkspaceMedia !== workspaceMedia) {
+    setPrevWorkspaceMedia(workspaceMedia);
+    setMediaItems(workspaceMedia);
   }
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -117,19 +140,42 @@ export function PostsClient({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submittingPostId, setSubmittingPostId] = useState<string | null>(null);
 
-  const summary = useMemo(() => {
-    if (posts === initialPosts) return initialSummary;
+  const statusCounts = useMemo<Record<"all" | PostStatusValue, number>>(() => {
+    const counts =
+      posts === initialPosts
+        ? {
+            total: initialSummary.totalCount,
+            draft: initialSummary.draftCount,
+            pending: initialSummary.pendingApprovalCount,
+            approved: initialSummary.approvedCount,
+            rejected: initialSummary.rejectedCount,
+            published: initialSummary.publishedCount,
+            failed: initialSummary.failedCount,
+          }
+        : {
+            total: posts.length,
+            draft: posts.filter((p) => p.status === "DRAFT").length,
+            pending: posts.filter((p) => p.status === "PENDING_APPROVAL").length,
+            approved: posts.filter((p) => p.status === "APPROVED").length,
+            rejected: posts.filter((p) => p.status === "REJECTED").length,
+            published: posts.filter((p) => p.status === "PUBLISHED").length,
+            failed: posts.filter(
+              (p) => p.status === "FAILED" || p.status === "PARTIALLY_FAILED",
+            ).length,
+          };
+
     return {
-      totalCount: posts.length,
-      draftCount: posts.filter((p) => p.status === "DRAFT").length,
-      pendingApprovalCount: posts.filter((p) => p.status === "PENDING_APPROVAL").length,
-      approvedCount: posts.filter((p) => p.status === "APPROVED").length,
-      rejectedCount: posts.filter((p) => p.status === "REJECTED").length,
-      publishedCount: posts.filter((p) => p.status === "PUBLISHED").length,
-      failedCount: posts.filter((p) => p.status === "FAILED" || p.status === "PARTIALLY_FAILED")
-        .length,
-      plannedCount: posts.filter((p) => Boolean(p.plannedForIso)).length,
-      withMediaCount: posts.filter((p) => p.media.length > 0).length,
+      all: counts.total,
+      DRAFT: counts.draft,
+      PENDING_APPROVAL: counts.pending,
+      APPROVED: counts.approved,
+      REJECTED: counts.rejected,
+      SCHEDULED: 0,
+      PUBLISHING: 0,
+      PUBLISHED: counts.published,
+      PARTIALLY_FAILED: 0,
+      FAILED: counts.failed,
+      CANCELLED: 0,
     };
   }, [posts, initialPosts, initialSummary]);
 
@@ -195,6 +241,11 @@ export function PostsClient({
     router.refresh();
   }
 
+  function handleMediaUploaded(item: MediaItemDTO) {
+    setMediaItems((prev) => [item, ...prev.filter((m) => m.id !== item.id)]);
+    router.refresh();
+  }
+
   async function submitDraftForApproval(post: PostItemDTO) {
     setSubmittingPostId(post.id);
     setErrorMessage(null);
@@ -253,15 +304,15 @@ export function PostsClient({
 
   return (
     <>
-      <div className="sf-enter">
-        <PageHeader
-          title="Posts"
-          description="Submit drafts for approval. After approval, publish them live to connected Facebook Pages."
-          actions={
+      <PageHeader
+        title="Publish"
+        description="Create posts, manage media, review approvals, and publish to connected channels."
+        actions={
+          activeTab === "posts" ? (
             canCreate ? (
               <Button type="button" onClick={openNewComposer}>
                 <Plus className="size-4" aria-hidden />
-                New draft
+                Create post
               </Button>
             ) : (
               <Badge variant="muted" className="gap-1.5 py-1 text-xs capitalize">
@@ -269,468 +320,473 @@ export function PostsClient({
                 Read-only ({roleLabel})
               </Badge>
             )
-          }
-        />
-      </div>
+          ) : canUploadMedia ? (
+            mediaStorageStatus.configured ? (
+              <Button type="button" onClick={() => mediaFileInputRef.current?.click()}>
+                <Upload className="size-4" aria-hidden />
+                Upload image
+              </Button>
+            ) : null
+          ) : (
+            <Badge variant="muted" className="gap-1.5 py-1 text-xs capitalize">
+              <Shield className="size-3.5" aria-hidden />
+              Read-only ({roleLabel})
+            </Badge>
+          )
+        }
+      />
 
-      {errorMessage ? (
-        <div className="sf-enter sf-delay-1 mb-5">
-          <FormAlert>{errorMessage}</FormAlert>
-        </div>
-      ) : null}
-
-      {successMessage ? (
-        <div
-          role="status"
-          className="sf-enter sf-delay-1 mb-5 flex items-center justify-between gap-2.5 rounded-xl border border-success/25 bg-success/10 px-4 py-3 text-sm text-success"
-        >
-          <div className="flex min-w-0 items-center gap-2.5">
-            <CheckCircle2 className="size-4 shrink-0" aria-hidden />
-            <p className="truncate">{successMessage}</p>
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-7 shrink-0 text-success hover:bg-success/15 hover:text-success"
-            aria-label="Dismiss message"
-            onClick={() => setSuccessMessage(null)}
-          >
-            <X className="size-3.5" />
-          </Button>
-        </div>
-      ) : null}
-
-      {/* Summary metrics */}
-      <section
-        aria-label="Posts summary"
-        className="sf-enter sf-delay-1 mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
+      {/* Section tabs: Posts | Media */}
+      <div
+        role="tablist"
+        aria-label="Publish sections"
+        className="mb-5 inline-flex items-center gap-1 rounded-xl border border-border bg-secondary/50 p-1"
       >
-        <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
-          <p className="text-xs font-medium text-muted-foreground">Drafts</p>
-          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
-            {summary.draftCount}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">Saved in workspace, editable</p>
-        </div>
         <button
           type="button"
-          onClick={() =>
-            setStatusFilter((prev) =>
-              prev === "PENDING_APPROVAL" ? "all" : "PENDING_APPROVAL",
-            )
-          }
-          aria-pressed={statusFilter === "PENDING_APPROVAL"}
+          role="tab"
+          aria-selected={activeTab === "posts"}
+          onClick={() => setActiveTab("posts")}
           className={cn(
-            "sf-card-surface cursor-pointer rounded-2xl border bg-card p-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-            statusFilter === "PENDING_APPROVAL"
-              ? "border-warning/50 ring-1 ring-warning/25"
-              : "border-border hover:border-warning/35",
+            "cursor-pointer rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors",
+            activeTab === "posts"
+              ? "bg-card text-foreground shadow-[0_1px_2px_rgba(7,29,22,0.08)] dark:bg-[#103227] dark:text-[#5EBE97]"
+              : "text-muted-foreground hover:text-foreground",
           )}
         >
-          <p className="text-xs font-medium text-muted-foreground">Pending approval</p>
-          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
-            {summary.pendingApprovalCount}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {statusFilter === "PENDING_APPROVAL"
-              ? "Showing pending review queue"
-              : "Waiting for Owner/Admin review"}
-          </p>
+          Posts
         </button>
-        <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
-          <p className="text-xs font-medium text-muted-foreground">Approved</p>
-          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
-            {summary.approvedCount}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">Reviewed, not published yet</p>
-        </div>
-        <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
-          <p className="text-xs font-medium text-muted-foreground">With planned date</p>
-          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
-            {summary.plannedCount}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">Editorial planning target only</p>
-        </div>
-      </section>
-
-      {canApprove && summary.pendingApprovalCount > 0 && statusFilter !== "PENDING_APPROVAL" ? (
-        <div
-          role="status"
-          className="sf-enter sf-delay-2 mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning"
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "media"}
+          onClick={() => setActiveTab("media")}
+          className={cn(
+            "cursor-pointer rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors",
+            activeTab === "media"
+              ? "bg-card text-foreground shadow-[0_1px_2px_rgba(7,29,22,0.08)] dark:bg-[#103227] dark:text-[#5EBE97]"
+              : "text-muted-foreground hover:text-foreground",
+          )}
         >
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="size-4 shrink-0" aria-hidden />
-            <span>
-              <strong>{summary.pendingApprovalCount}</strong>{" "}
-              {summary.pendingApprovalCount === 1 ? "post is" : "posts are"} waiting for approval
-              review.
-            </span>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 border-warning/40 bg-card text-xs text-foreground hover:bg-warning/15"
-            onClick={() => setStatusFilter("PENDING_APPROVAL")}
-          >
-            Review pending
-          </Button>
-        </div>
-      ) : null}
+          Media ({mediaItems.length})
+        </button>
+      </div>
 
-      {/* Filters */}
-      <section
-        aria-label="Filter posts"
-        className="sf-enter sf-delay-2 mb-5 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between"
-      >
-        <div className="relative w-full xl:max-w-sm">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden
-          />
-          <Input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search titles or captions…"
-            aria-label="Search posts"
-            className="pr-9 pl-9"
-          />
-          {searchQuery ? (
-            <button
-              type="button"
-              onClick={() => setSearchQuery("")}
-              aria-label="Clear search"
-              className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-md p-1 text-muted-foreground hover:text-foreground"
-            >
-              <X className="size-3.5" />
-            </button>
+      {activeTab === "media" ? (
+        <MediaLibraryClient
+          embedded
+          initialItems={mediaItems}
+          canUpload={canUploadMedia}
+          canManage={canManageMedia}
+          roleLabel={roleLabel}
+          storageStatus={mediaStorageStatus}
+          externalFileInputRef={mediaFileInputRef}
+          onItemsChange={(next) => setMediaItems(next)}
+        />
+      ) : (
+        <>
+          {errorMessage ? (
+            <div className="mb-5">
+              <FormAlert>{errorMessage}</FormAlert>
+            </div>
           ) : null}
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="group"
-            aria-label="Filter by status"
-            className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-secondary/50 p-1"
-          >
-            {STATUS_TABS.map((tab) => {
-              const active = statusFilter === tab.value;
-              return (
-                <button
-                  key={tab.value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setStatusFilter(tab.value)}
-                  className={cn(
-                    "cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors",
-                    active
-                      ? "bg-card text-foreground shadow-[0_1px_2px_rgba(7,29,22,0.08)] dark:bg-[#103227] dark:text-[#5EBE97]"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="relative inline-flex items-center">
-            <select
-              aria-label="Filter by platform"
-              value={platformFilter}
-              onChange={(e) => setPlatformFilter(e.target.value as "all" | SupportedPlatform)}
-              className="h-9 appearance-none rounded-[10px] border border-input bg-card pr-8 pl-3 text-xs leading-none font-medium text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 focus-visible:outline-none dark:bg-secondary/50"
+          {successMessage ? (
+            <div
+              role="status"
+              className="mb-5 flex items-center justify-between gap-2.5 rounded-xl border border-success/25 bg-success/10 px-4 py-3 text-sm text-success"
             >
-              <option value="all">All platforms</option>
-              {SUPPORTED_PLATFORMS.map((platform) => (
-                <option key={platform} value={platform}>
-                  {PLATFORM_META[platform].shortLabel}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              className="pointer-events-none absolute right-2.5 size-3.5 text-muted-foreground"
-              aria-hidden
-            />
-          </div>
-
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {filteredPosts.length} {filteredPosts.length === 1 ? "post" : "posts"}
-          </span>
-        </div>
-      </section>
-
-      {/* Post list or empty states */}
-      {posts.length === 0 ? (
-        <div className="sf-enter sf-delay-3">
-          <EmptyState
-            icon={FileText}
-            title="No posts yet"
-            description={
-              canCreate
-                ? "Create your first draft to write a caption, pick verified accounts, attach Media Library images, and submit for approval."
-                : "No posts have been created in this workspace yet. Ask an Owner, Admin, or Editor to create a draft."
-            }
-            action={
-              canCreate ? (
-                <Button type="button" onClick={openNewComposer}>
-                  <Plus className="size-4" aria-hidden />
-                  Create first draft
-                </Button>
-              ) : undefined
-            }
-          />
-        </div>
-      ) : filteredPosts.length === 0 ? (
-        <div className="sf-enter sf-delay-3">
-          <EmptyState
-            icon={Search}
-            title="No matching posts"
-            description={
-              hasFilters
-                ? "No posts match your current search, status, or platform filters."
-                : "Try adjusting your filters."
-            }
-            action={
+              <div className="flex min-w-0 items-center gap-2.5">
+                <CheckCircle2 className="size-4 shrink-0" aria-hidden />
+                <p className="truncate">{successMessage}</p>
+              </div>
               <Button
                 type="button"
-                variant="outline"
-                onClick={() => {
-                  setSearchQuery("");
-                  setStatusFilter("all");
-                  setPlatformFilter("all");
-                }}
+                variant="ghost"
+                size="icon"
+                className="size-7 shrink-0 text-success hover:bg-success/15 hover:text-success"
+                aria-label="Dismiss message"
+                onClick={() => setSuccessMessage(null)}
               >
-                Clear filters
+                <X className="size-3.5" />
               </Button>
-            }
-          />
-        </div>
-      ) : (
-        <section aria-label="Workspace posts" className="sf-enter sf-delay-3 grid gap-4 md:grid-cols-2">
-          {filteredPosts.map((post) => {
-            const allowEdit = canEditPost(post);
-            const allowDelete = canDeletePost(post);
-            return (
-              <Card
-                key={post.id}
-                className="flex h-full flex-col gap-3.5 p-5 hover:border-primary/25 dark:hover:border-[#5EBE97]/25"
+            </div>
+          ) : null}
+
+          {/* Filters */}
+          <section
+            aria-label="Filter posts"
+            className="mb-5 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between"
+          >
+            <div className="relative w-full xl:max-w-sm">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden
+              />
+              <Input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search titles or captions…"
+                aria-label="Search posts"
+                className="pr-9 pl-9"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-md p-1 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3.5" />
+                </button>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label="Filter by status"
+                className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-secondary/50 p-1"
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h3 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-                      {post.title ?? "Untitled draft"}
-                    </h3>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      By {post.authorLabel} · Updated <LocalDateTime iso={post.updatedAtIso} />
-                    </p>
-                  </div>
-                  <PostStatusBadge status={post.status} className="shrink-0" />
-                </div>
-
-                <p className="line-clamp-3 text-[13.5px] leading-relaxed whitespace-pre-wrap text-foreground/90">
-                  {post.content}
-                </p>
-
-                {post.status === "REJECTED" ? (() => {
-                  const latestRejection = post.approvals.find((a) => a.decision === "REJECTED");
-                  if (!latestRejection?.comment) return null;
+                {STATUS_TABS.map((tab) => {
+                  const active = statusFilter === tab.value;
+                  const count = statusCounts[tab.value];
                   return (
-                    <div
-                      role="note"
-                      className="flex items-start gap-2 rounded-xl border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-                    >
-                      <XCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                      <div className="min-w-0">
-                        <p className="font-semibold">
-                          Rejected
-                          {latestRejection.reviewerLabel
-                            ? ` by ${latestRejection.reviewerLabel}`
-                            : ""}
-                        </p>
-                        <p className="mt-0.5 line-clamp-2 whitespace-pre-wrap text-destructive/90">
-                          {latestRejection.comment}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })() : null}
-
-                {post.status === "APPROVED" ? (
-                  <div className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-success/25 bg-success/10 px-2.5 py-1 text-[11px] font-medium text-success">
-                    <CheckCircle2 className="size-3 shrink-0" aria-hidden />
-                    <span>Approved — ready to publish</span>
-                  </div>
-                ) : null}
-
-                {(post.status === "PUBLISHED" || post.status === "PARTIALLY_FAILED") ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    {post.targets
-                      .filter((t) => t.status === "PUBLISHED" && t.platformPostUrl)
-                      .map((t) => (
-                        <a
-                          key={t.id}
-                          href={t.platformPostUrl!}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded-lg border border-success/25 bg-success/10 px-2.5 py-1 text-[11px] font-medium text-success hover:underline"
-                        >
-                          <ExternalLink className="size-3 shrink-0" aria-hidden />
-                          <span>View on {PLATFORM_META[t.platform].shortLabel}</span>
-                        </a>
-                      ))}
-                  </div>
-                ) : null}
-
-                {(post.status === "FAILED" || post.status === "PARTIALLY_FAILED") ? (() => {
-                  const failedTarget = post.targets.find((t) => t.status === "FAILED" && t.errorMessage);
-                  if (!failedTarget) return null;
-                  return (
-                    <div
-                      role="note"
-                      className="flex items-start gap-2 rounded-xl border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-                    >
-                      <XCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                      <p className="line-clamp-2">{failedTarget.errorMessage}</p>
-                    </div>
-                  );
-                })() : null}
-
-                {post.media.length > 0 ? (
-                  <div className="flex items-center gap-2 overflow-hidden">
-                    {post.media.slice(0, 4).map((media) => (
-                      <div
-                        key={media.id}
-                        className="size-12 shrink-0 overflow-hidden rounded-lg border border-border bg-secondary/45"
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={media.fileUrl}
-                          alt={media.name}
-                          className="size-full object-cover"
-                        />
-                      </div>
-                    ))}
-                    {post.media.length > 4 ? (
-                      <span className="inline-flex size-12 shrink-0 items-center justify-center rounded-lg border border-border bg-secondary text-xs font-semibold text-muted-foreground">
-                        +{post.media.length - 4}
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {post.targets.length === 0 ? (
-                    <Badge variant="outline" className="text-[11px]">
-                      General draft
-                    </Badge>
-                  ) : (
-                    post.targets.map((target) => (
-                      <Badge key={target.id} variant="outline" className="gap-1 text-[11px]">
-                        <PlatformIcon platform={target.platform} className="size-3" />
-                        {target.displayName}
-                      </Badge>
-                    ))
-                  )}
-                  {post.media.length > 0 ? (
-                    <Badge variant="outline" className="gap-1 text-[11px]">
-                      <ImageIcon className="size-3" aria-hidden />
-                      {post.media.length}
-                    </Badge>
-                  ) : null}
-                </div>
-
-                <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-[11px] text-muted-foreground">
-                  <span className="inline-flex items-center gap-1 tabular-nums">
-                    <CalendarDays className="size-3.5" aria-hidden />
-                    {post.plannedForIso ? (
-                      <>
-                        Planned:{" "}
-                        <LocalDateTime iso={post.plannedForIso} className="text-foreground/85" />
-                      </>
-                    ) : (
-                      "No planned date"
-                    )}
-                  </span>
-
-                  <div className="flex items-center gap-1">
-                    {canEditPost(post) && post.status === "DRAFT" ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        className="h-8 text-xs"
-                        disabled={submittingPostId !== null}
-                        onClick={() => void submitDraftForApproval(post)}
-                      >
-                        <Send className="size-3.5" aria-hidden />
-                        {submittingPostId === post.id ? "Submitting…" : "Submit"}
-                      </Button>
-                    ) : null}
-                    <Button
+                    <button
+                      key={tab.value}
                       type="button"
-                      variant={
-                        canApprove && post.status === "PENDING_APPROVAL"
-                          ? "default"
-                          : canPublish && post.status === "APPROVED"
-                            ? "default"
-                            : "outline"
-                      }
-                      size="sm"
-                      className="h-8 text-xs"
-                      onClick={() => setDetailPost(post)}
-                    >
-                      {canApprove && post.status === "PENDING_APPROVAL" ? (
-                        <>
-                          <ShieldCheck className="size-3.5" aria-hidden />
-                          Review
-                        </>
-                      ) : canPublish && post.status === "APPROVED" ? (
-                        <>
-                          <Globe className="size-3.5" aria-hidden />
-                          Publish…
-                        </>
-                      ) : (
-                        <>
-                          <Eye className="size-3.5" aria-hidden />
-                          Details
-                        </>
+                      aria-pressed={active}
+                      onClick={() => setStatusFilter(tab.value)}
+                      className={cn(
+                        "cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors",
+                        active
+                          ? "bg-card text-foreground shadow-[0_1px_2px_rgba(7,29,22,0.08)] dark:bg-[#103227] dark:text-[#5EBE97]"
+                          : "text-muted-foreground hover:text-foreground",
                       )}
-                    </Button>
-                    {allowEdit ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-8"
-                        aria-label={`Edit ${post.title ?? "draft"}`}
-                        onClick={() => openEditComposer(post)}
-                      >
-                        <Pencil className="size-3.5" aria-hidden />
-                      </Button>
+                    >
+                      {tab.label}
+                      {tab.value !== "all" && count > 0 ? (
+                        <span className="ml-1 text-[11px] opacity-80 tabular-nums">({count})</span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative inline-flex items-center">
+                <select
+                  aria-label="Filter by platform"
+                  value={platformFilter}
+                  onChange={(e) => setPlatformFilter(e.target.value as "all" | SupportedPlatform)}
+                  className="h-9 appearance-none rounded-[10px] border border-input bg-card pr-8 pl-3 text-xs leading-none font-medium text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 focus-visible:outline-none dark:bg-secondary/50"
+                >
+                  <option value="all">All platforms</option>
+                  {SUPPORTED_PLATFORMS.map((platform) => (
+                    <option key={platform} value={platform}>
+                      {PLATFORM_META[platform].shortLabel}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  className="pointer-events-none absolute right-2.5 size-3.5 text-muted-foreground"
+                  aria-hidden
+                />
+              </div>
+
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {filteredPosts.length} {filteredPosts.length === 1 ? "post" : "posts"}
+              </span>
+            </div>
+          </section>
+
+          {/* Post list or empty states */}
+          {posts.length === 0 ? (
+            <EmptyState
+              icon={FileText}
+              title="No posts yet"
+              description={
+                canCreate
+                  ? "Create your first post to write a caption, choose channels, attach or upload media, and submit for approval."
+                  : "No posts have been created for this business yet."
+              }
+              action={
+                canCreate ? (
+                  <Button type="button" variant="outline" onClick={openNewComposer}>
+                    <Plus className="size-4" aria-hidden />
+                    Create post
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : filteredPosts.length === 0 ? (
+            <EmptyState
+              icon={Search}
+              title="No matching posts"
+              description={
+                hasFilters
+                  ? "No posts match your current search, status, or platform filters."
+                  : "Try adjusting your filters."
+              }
+              action={
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setStatusFilter("all");
+                    setPlatformFilter("all");
+                  }}
+                >
+                  Clear filters
+                </Button>
+              }
+            />
+          ) : (
+            <section aria-label="Business posts" className="grid gap-4 md:grid-cols-2">
+              {filteredPosts.map((post) => {
+                const allowEdit = canEditPost(post);
+                const allowDelete = canDeletePost(post);
+                const isReviewAction = canApprove && post.status === "PENDING_APPROVAL";
+                const isPublishAction = canPublish && post.status === "APPROVED";
+                const isSubmitAction = allowEdit && post.status === "DRAFT";
+
+                return (
+                  <Card
+                    key={post.id}
+                    className="flex h-full flex-col gap-3.5 p-5 hover:border-primary/25 dark:hover:border-[#5EBE97]/25"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h3 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+                          {post.title ?? "Untitled draft"}
+                        </h3>
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          By {post.authorLabel} · Updated <LocalDateTime iso={post.updatedAtIso} />
+                        </p>
+                      </div>
+                      <PostStatusBadge status={post.status} className="shrink-0" />
+                    </div>
+
+                    <p className="line-clamp-3 text-[13.5px] leading-relaxed whitespace-pre-wrap text-foreground/90">
+                      {post.content}
+                    </p>
+
+                    {post.status === "REJECTED"
+                      ? (() => {
+                          const latestRejection = post.approvals.find(
+                            (a) => a.decision === "REJECTED",
+                          );
+                          if (!latestRejection?.comment) return null;
+                          return (
+                            <div
+                              role="note"
+                              className="flex items-start gap-2 rounded-xl border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                            >
+                              <XCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                              <div className="min-w-0">
+                                <p className="font-semibold">
+                                  Rejected
+                                  {latestRejection.reviewerLabel
+                                    ? ` by ${latestRejection.reviewerLabel}`
+                                    : ""}
+                                </p>
+                                <p className="mt-0.5 line-clamp-2 whitespace-pre-wrap text-destructive/90">
+                                  {latestRejection.comment}
+                                </p>
+                              </div>
+                            </div>
+                          );
+                        })()
+                      : null}
+
+                    {post.status === "APPROVED" ? (
+                      <div className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-success/25 bg-success/10 px-2.5 py-1 text-[11px] font-medium text-success">
+                        <CheckCircle2 className="size-3 shrink-0" aria-hidden />
+                        <span>Approved — ready to publish</span>
+                      </div>
                     ) : null}
-                    {allowDelete ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                        aria-label={`Delete ${post.title ?? "draft"}`}
-                        onClick={() => {
-                          setDeleteError(null);
-                          setDeleteTarget(post);
-                        }}
-                      >
-                        <Trash2 className="size-3.5" aria-hidden />
-                      </Button>
+
+                    {post.status === "PUBLISHED" || post.status === "PARTIALLY_FAILED" ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {post.targets
+                          .filter((t) => t.status === "PUBLISHED" && t.platformPostUrl)
+                          .map((t) => (
+                            <a
+                              key={t.id}
+                              href={t.platformPostUrl!}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-success/25 bg-success/10 px-2.5 py-1 text-[11px] font-medium text-success hover:underline"
+                            >
+                              <ExternalLink className="size-3 shrink-0" aria-hidden />
+                              <span>View on {PLATFORM_META[t.platform].shortLabel}</span>
+                            </a>
+                          ))}
+                      </div>
                     ) : null}
-                  </div>
-                </div>
-              </Card>
-            );
-          })}
-        </section>
+
+                    {post.status === "FAILED" || post.status === "PARTIALLY_FAILED"
+                      ? (() => {
+                          const failedTarget = post.targets.find(
+                            (t) => t.status === "FAILED" && t.errorMessage,
+                          );
+                          if (!failedTarget) return null;
+                          return (
+                            <div
+                              role="note"
+                              className="flex items-start gap-2 rounded-xl border border-destructive/25 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                            >
+                              <XCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                              <p className="line-clamp-2">{failedTarget.errorMessage}</p>
+                            </div>
+                          );
+                        })()
+                      : null}
+
+                    {post.media.length > 0 ? (
+                      <div className="flex items-center gap-2 overflow-hidden">
+                        {post.media.slice(0, 4).map((media) => (
+                          <div
+                            key={media.id}
+                            className="size-12 shrink-0 overflow-hidden rounded-lg border border-border bg-secondary/45"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={media.fileUrl}
+                              alt={media.name}
+                              className="size-full object-cover"
+                            />
+                          </div>
+                        ))}
+                        {post.media.length > 4 ? (
+                          <span className="inline-flex size-12 shrink-0 items-center justify-center rounded-lg border border-border bg-secondary text-xs font-semibold text-muted-foreground">
+                            +{post.media.length - 4}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {post.targets.length === 0 ? (
+                        <Badge variant="outline" className="text-[11px]">
+                          General draft
+                        </Badge>
+                      ) : (
+                        post.targets.map((target) => (
+                          <Badge key={target.id} variant="outline" className="gap-1 text-[11px]">
+                            <PlatformIcon platform={target.platform} className="size-3" />
+                            {target.displayName}
+                          </Badge>
+                        ))
+                      )}
+                      {post.media.length > 0 ? (
+                        <Badge variant="outline" className="gap-1 text-[11px]">
+                          <ImageIcon className="size-3" aria-hidden />
+                          {post.media.length}
+                        </Badge>
+                      ) : null}
+                    </div>
+
+                    <div className="mt-auto flex flex-col gap-2.5 border-t border-border pt-3 text-[11px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+                      <span className="inline-flex items-center gap-1 tabular-nums">
+                        <CalendarDays className="size-3.5" aria-hidden />
+                        {post.plannedForIso ? (
+                          <>
+                            Planned:{" "}
+                            <LocalDateTime
+                              iso={post.plannedForIso}
+                              className="text-foreground/85"
+                            />
+                          </>
+                        ) : (
+                          "No planned date"
+                        )}
+                      </span>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {isSubmitAction ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            className="h-8 text-xs"
+                            disabled={submittingPostId !== null}
+                            onClick={() => void submitDraftForApproval(post)}
+                          >
+                            <Send className="size-3.5" aria-hidden />
+                            {submittingPostId === post.id ? "Submitting…" : "Submit"}
+                          </Button>
+                        ) : null}
+                        {isReviewAction ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            className="h-8 text-xs"
+                            onClick={() => setDetailPost(post)}
+                          >
+                            <ShieldCheck className="size-3.5" aria-hidden />
+                            Review
+                          </Button>
+                        ) : isPublishAction ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            className="h-8 text-xs"
+                            onClick={() => setDetailPost(post)}
+                          >
+                            <Globe className="size-3.5" aria-hidden />
+                            Publish
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-8 text-xs"
+                            onClick={() => setDetailPost(post)}
+                          >
+                            <Eye className="size-3.5" aria-hidden />
+                            Details
+                          </Button>
+                        )}
+                        {allowEdit ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-8 text-xs"
+                            onClick={() => openEditComposer(post)}
+                          >
+                            <Pencil className="size-3.5" aria-hidden />
+                            Edit
+                          </Button>
+                        ) : null}
+                        {allowDelete ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-8 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                            onClick={() => {
+                              setDeleteError(null);
+                              setDeleteTarget(post);
+                            }}
+                          >
+                            <Trash2 className="size-3.5" aria-hidden />
+                            Delete
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  </Card>
+                );
+              })}
+            </section>
+          )}
+        </>
       )}
 
       <PostComposerDialog
@@ -739,8 +795,11 @@ export function PostsClient({
         onOpenChange={setComposerOpen}
         editingPost={editingPost}
         eligibleAccounts={eligibleAccounts}
-        workspaceMedia={workspaceMedia}
+        workspaceMedia={mediaItems}
         onSaved={handleSaved}
+        canUploadMedia={canUploadMedia}
+        mediaStorageConfigured={mediaStorageStatus.configured}
+        onMediaUploaded={handleMediaUploaded}
       />
 
       <PostDetailDialog
@@ -778,8 +837,8 @@ export function PostsClient({
           <DialogHeader>
             <DialogTitle>Delete &ldquo;{deleteTarget?.title ?? "Untitled draft"}&rdquo;?</DialogTitle>
             <DialogDescription>
-              This permanently removes this post and its account target links. Any attached images
-              in your Media Library will be preserved.
+              This permanently removes this post and its channel links. Attached images remain in
+              your Media tab.
             </DialogDescription>
           </DialogHeader>
 

@@ -119,12 +119,13 @@ export function MediaCard({
             <Button
               type="button"
               variant="ghost"
-              size="icon"
-              className="size-8 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+              size="sm"
+              className="h-8 shrink-0 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
               aria-label={`Delete ${item.name}`}
               onClick={() => onRequestDelete(item)}
             >
               <Trash2 className="size-3.5" aria-hidden />
+              Delete
             </Button>
           ) : null}
         </div>

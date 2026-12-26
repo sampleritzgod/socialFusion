@@ -1,82 +1,13 @@
-import Link from "next/link";
-import { CalendarClock, FileText } from "lucide-react";
 import { Suspense } from "react";
-import { ConnectedAccountsStat } from "@/components/dashboard/connected-accounts-stat";
-import { GettingStartedCard } from "@/components/dashboard/getting-started-card";
-import { PendingApprovalsStat } from "@/components/dashboard/pending-approvals-stat";
-import { PublishedPostsStat } from "@/components/dashboard/published-posts-stat";
-import { UpcomingPostsCard } from "@/components/dashboard/upcoming-posts-card";
-import { WorkflowOverviewCard } from "@/components/dashboard/workflow-overview-card";
-import { WorkspaceActivityCard } from "@/components/dashboard/workspace-activity-card";
-import { PageHeader } from "@/components/shared/page-header";
-import { StatCard } from "@/components/shared/stat-card";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { WorkspaceBanner } from "@/features/workspace/workspace-banner";
+import { OverviewContent } from "@/components/dashboard/overview-content";
+import DashboardLoading from "../loading";
 
-export const metadata = { title: "Dashboard" };
+export const metadata = { title: "Overview" };
 
 export default function DashboardPage() {
   return (
-    <>
-      <div className="sf-enter">
-        <PageHeader
-          title="Dashboard"
-          description="Plan, review, and schedule social content across your workspace channels."
-          actions={
-            <Button asChild>
-              <Link href="/posts?new=1">
-                <FileText aria-hidden />
-                New draft
-              </Link>
-            </Button>
-          }
-        />
-      </div>
-
-      <Suspense fallback={<Skeleton className="mb-6 h-12 rounded-2xl" />}>
-        <WorkspaceBanner />
-      </Suspense>
-
-      <section aria-label="Key metrics" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Suspense fallback={<Skeleton className="h-[168px] rounded-2xl" />}>
-          <ConnectedAccountsStat />
-        </Suspense>
-        <StatCard
-          title="Scheduled Posts"
-          value={null}
-          icon={CalendarClock}
-          tone="neutral"
-          statusLabel="Planned"
-          hint="No scheduled posts yet — UTC queue arrives with scheduling"
-          className="sf-enter sf-delay-2"
-        />
-        <Suspense fallback={<Skeleton className="h-[168px] rounded-2xl" />}>
-          <PublishedPostsStat />
-        </Suspense>
-        <Suspense fallback={<Skeleton className="h-[168px] rounded-2xl" />}>
-          <PendingApprovalsStat />
-        </Suspense>
-      </section>
-
-      <section
-        aria-label="Workspace overview"
-        className="mt-6 grid items-start gap-6 lg:grid-cols-12"
-      >
-        <div className="flex flex-col gap-6 lg:col-span-7 xl:col-span-8">
-          <UpcomingPostsCard items={[]} />
-          <WorkflowOverviewCard />
-        </div>
-
-        <div className="flex flex-col gap-6 lg:col-span-5 xl:col-span-4">
-          <Suspense fallback={<Skeleton className="h-[390px] rounded-2xl" />}>
-            <GettingStartedCard />
-          </Suspense>
-          <Suspense fallback={<Skeleton className="h-[220px] rounded-2xl" />}>
-            <WorkspaceActivityCard />
-          </Suspense>
-        </div>
-      </section>
-    </>
+    <Suspense fallback={<DashboardLoading />}>
+      <OverviewContent />
+    </Suspense>
   );
 }

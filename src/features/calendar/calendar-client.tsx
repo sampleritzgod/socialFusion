@@ -68,7 +68,7 @@ const STATUS_TABS: { value: "all" | PostStatusValue; label: string }[] = [
   { value: "PENDING_APPROVAL", label: "Pending" },
   { value: "APPROVED", label: "Approved" },
   { value: "REJECTED", label: "Rejected" },
-  { value: "SCHEDULED", label: "Scheduled" },
+  { value: "PUBLISHED", label: "Published" },
 ];
 
 const EDITABLE_STATUSES: readonly PostStatusValue[] = ["DRAFT", "REJECTED", "APPROVED"];
@@ -93,6 +93,8 @@ export function CalendarClient({
   canManage,
   canApprove,
   canPublish,
+  canUploadMedia = false,
+  mediaStorageConfigured = false,
   roleLabel,
 }: {
   initialPosts: PostItemDTO[];
@@ -104,6 +106,8 @@ export function CalendarClient({
   canManage: boolean;
   canApprove: boolean;
   canPublish: boolean;
+  canUploadMedia?: boolean;
+  mediaStorageConfigured?: boolean;
   roleLabel: string;
 }) {
   const router = useRouter();
@@ -126,6 +130,13 @@ export function CalendarClient({
   if (prevInitialPosts !== initialPosts) {
     setPrevInitialPosts(initialPosts);
     setPosts(initialPosts);
+  }
+
+  const [prevWorkspaceMedia, setPrevWorkspaceMedia] = useState(workspaceMedia);
+  const [mediaItems, setMediaItems] = useState<MediaItemDTO[]>(workspaceMedia);
+  if (prevWorkspaceMedia !== workspaceMedia) {
+    setPrevWorkspaceMedia(workspaceMedia);
+    setMediaItems(workspaceMedia);
   }
 
   const [statusFilter, setStatusFilter] = useState<"all" | PostStatusValue>("all");
@@ -254,6 +265,11 @@ export function CalendarClient({
     router.refresh();
   }
 
+  function handleMediaUploaded(item: MediaItemDTO) {
+    setMediaItems((prev) => [item, ...prev.filter((m) => m.id !== item.id)]);
+    router.refresh();
+  }
+
   async function confirmDelete() {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -285,13 +301,13 @@ export function CalendarClient({
     <>
       <div className="sf-enter">
         <PageHeader
-          title="Content Calendar"
-          description="View and organize workspace posts by editorial planning date. Planning dates do not schedule or publish automatically."
+          title="Calendar"
+          description="Organize posts by target date. Planning dates do not auto-publish."
           actions={
             canCreate ? (
               <Button type="button" onClick={() => openNewComposer(selectedDateKey)}>
                 <Plus className="size-4" aria-hidden />
-                New draft
+                Create post
               </Button>
             ) : (
               <Badge variant="muted" className="gap-1.5 py-1 text-xs capitalize">
@@ -578,17 +594,6 @@ export function CalendarClient({
                     {selectedDatePosts.length === 1 ? "planned post" : "planned posts"}
                   </CardDescription>
                 </div>
-                {canCreate ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => openNewComposer(selectedDateKey)}
-                  >
-                    <Plus className="size-3.5" aria-hidden />
-                    Add
-                  </Button>
-                ) : null}
               </div>
             </CardHeader>
 
@@ -761,8 +766,11 @@ export function CalendarClient({
         editingPost={editingPost}
         defaultPlannedDateKey={defaultPlannedDateKey}
         eligibleAccounts={eligibleAccounts}
-        workspaceMedia={workspaceMedia}
+        workspaceMedia={mediaItems}
         onSaved={handleSaved}
+        canUploadMedia={canUploadMedia}
+        mediaStorageConfigured={mediaStorageConfigured}
+        onMediaUploaded={handleMediaUploaded}
       />
 
       <PostDetailDialog
@@ -800,8 +808,8 @@ export function CalendarClient({
           <DialogHeader>
             <DialogTitle>Delete &ldquo;{deleteTarget?.title ?? "Untitled draft"}&rdquo;?</DialogTitle>
             <DialogDescription>
-              This permanently removes this post and its account target links. Any attached images
-              in your Media Library will be preserved.
+              This permanently removes this post and its channel links. Attached images remain in
+              your Media tab.
             </DialogDescription>
           </DialogHeader>
 

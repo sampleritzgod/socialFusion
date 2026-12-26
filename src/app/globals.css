@@ -99,24 +99,9 @@
   }
 }
 
-@keyframes sf-stage-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 @layer utilities {
   .sf-enter {
     animation: sf-fade-up 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-
-  .sf-stage-in {
-    animation: sf-stage-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .sf-delay-1 {
@@ -141,9 +126,6 @@
 
   .sf-ambient-canvas {
     background-color: var(--background);
-    background-image:
-      radial-gradient(ellipse 80% 420px at 50% -120px, var(--glow), transparent 72%),
-      radial-gradient(ellipse 46% 300px at 92% 6%, var(--glow), transparent 70%);
   }
 
   .sf-card-surface {

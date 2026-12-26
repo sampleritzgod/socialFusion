@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import Link from "next/link";
+import { useMemo, useRef, useState } from "react";
 import { Image as ImageIcon, Search, X } from "lucide-react";
 import { EmptyState } from "@/components/shared/empty-state";
+import { FormAlert } from "@/components/shared/form-alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { MediaCard } from "@/features/media/media-card";
 import { MediaPreviewDialog } from "@/features/media/media-preview-dialog";
+import { MediaUploadZone } from "@/features/media/media-upload-zone";
 import type { AllowedImageMimeType, MediaItemDTO } from "@/schemas/media";
 import { POST_MAX_MEDIA } from "@/schemas/post";
 
@@ -33,17 +34,25 @@ export function MediaPickerDialog({
   mediaItems,
   selectedIds,
   onConfirm,
+  canUpload = false,
+  storageConfigured = false,
+  onMediaUploaded,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   mediaItems: MediaItemDTO[];
   selectedIds: string[];
   onConfirm: (nextIds: string[]) => void;
+  canUpload?: boolean;
+  storageConfigured?: boolean;
+  onMediaUploaded?: (item: MediaItemDTO) => void;
 }) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [draftSelection, setDraftSelection] = useState<string[]>(selectedIds);
   const [query, setQuery] = useState("");
   const [mimeFilter, setMimeFilter] = useState<"all" | AllowedImageMimeType>("all");
   const [previewItem, setPreviewItem] = useState<MediaItemDTO | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   const selectedSet = useMemo(() => new Set(draftSelection), [draftSelection]);
 
@@ -64,6 +73,15 @@ export function MediaPickerDialog({
     });
   }
 
+  function handleUploaded(item: MediaItemDTO) {
+    setUploadError(null);
+    onMediaUploaded?.(item);
+    setDraftSelection((prev) => {
+      if (prev.includes(item.id) || prev.length >= POST_MAX_MEDIA) return prev;
+      return [...prev, item.id];
+    });
+  }
+
   return (
     <>
       <Dialog
@@ -71,17 +89,29 @@ export function MediaPickerDialog({
         onOpenChange={(nextOpen) => {
           if (nextOpen) {
             setDraftSelection(selectedIds);
+            setUploadError(null);
           }
           onOpenChange(nextOpen);
         }}
       >
         <DialogContent className="flex max-h-[85vh] max-w-4xl flex-col gap-4 overflow-hidden">
           <DialogHeader>
-            <DialogTitle>Attach media from library</DialogTitle>
+            <DialogTitle>Choose or upload media</DialogTitle>
             <DialogDescription>
-              Select up to {POST_MAX_MEDIA} workspace images to attach to this draft.
+              Select up to {POST_MAX_MEDIA} images, or upload a new image right here.
             </DialogDescription>
           </DialogHeader>
+
+          {uploadError ? <FormAlert>{uploadError}</FormAlert> : null}
+
+          {canUpload && storageConfigured ? (
+            <MediaUploadZone
+              disabled={false}
+              fileInputRef={fileInputRef}
+              onUploaded={handleUploaded}
+              onError={setUploadError}
+            />
+          ) : null}
 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="relative w-full sm:max-w-xs">
@@ -94,7 +124,7 @@ export function MediaPickerDialog({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search by filename…"
-                aria-label="Search media library"
+                aria-label="Search media"
                 className="pr-9 pl-9"
               />
               {query ? (
@@ -145,12 +175,11 @@ export function MediaPickerDialog({
             {mediaItems.length === 0 ? (
               <EmptyState
                 icon={ImageIcon}
-                title="Media Library is empty"
-                description="Upload images in the Media Library first, then return here to attach them to a draft."
-                action={
-                  <Button asChild variant="outline">
-                    <Link href="/media">Open Media Library</Link>
-                  </Button>
+                title="No media uploaded yet"
+                description={
+                  canUpload && storageConfigured
+                    ? "Upload a JPEG, PNG, or WebP image above to attach it to this post."
+                    : "No images have been uploaded for this business yet."
                 }
               />
             ) : filtered.length === 0 ? (

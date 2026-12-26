@@ -36,7 +36,7 @@ export function MediaPreviewDialog({
         <DialogHeader>
           <DialogTitle className="truncate pr-6">{item.name}</DialogTitle>
           <DialogDescription>
-            Image details and authenticated preview for your active workspace.
+            Image details and preview for your business.
           </DialogDescription>
         </DialogHeader>
 

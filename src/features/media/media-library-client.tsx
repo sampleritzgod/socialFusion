@@ -4,9 +4,6 @@ import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   CheckCircle2,
-  CircleAlert,
-  Cloud,
-  HardDrive,
   Image as ImageIcon,
   Paperclip,
   Search,
@@ -55,23 +52,35 @@ export type MediaStorageStatus = {
 
 export function MediaLibraryClient({
   initialItems,
-  initialSummary,
   canUpload,
   canManage,
   roleLabel,
   storageStatus,
+  embedded = false,
+  externalFileInputRef,
+  onItemsChange,
 }: {
   initialItems: MediaItemDTO[];
-  initialSummary: MediaSummaryDTO;
+  initialSummary?: MediaSummaryDTO;
   canUpload: boolean;
   canManage: boolean;
   roleLabel: string;
   storageStatus: MediaStorageStatus;
+  embedded?: boolean;
+  externalFileInputRef?: React.RefObject<HTMLInputElement | null>;
+  onItemsChange?: (items: MediaItemDTO[]) => void;
 }) {
   const router = useRouter();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const internalFileInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = externalFileInputRef ?? internalFileInputRef;
 
+  const [prevInitialItems, setPrevInitialItems] = useState(initialItems);
   const [items, setItems] = useState<MediaItemDTO[]>(initialItems);
+  if (prevInitialItems !== initialItems) {
+    setPrevInitialItems(initialItems);
+    setItems(initialItems);
+  }
+
   const [searchQuery, setSearchQuery] = useState("");
   const [mimeFilter, setMimeFilter] = useState<"all" | AllowedImageMimeType>("all");
 
@@ -83,15 +92,6 @@ export function MediaLibraryClient({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const summary = useMemo(() => {
-    if (items === initialItems) return initialSummary;
-    return {
-      totalCount: items.length,
-      totalBytes: items.reduce((acc, item) => acc + item.bytes, 0),
-      attachedCount: items.filter((item) => item.attachedPostCount > 0).length,
-    };
-  }, [items, initialItems, initialSummary]);
-
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((item) => {
@@ -101,10 +101,15 @@ export function MediaLibraryClient({
     });
   }, [items, searchQuery, mimeFilter]);
 
+  function updateItems(next: MediaItemDTO[]) {
+    setItems(next);
+    onItemsChange?.(next);
+  }
+
   function handleUploaded(item: MediaItemDTO) {
     setErrorMessage(null);
     setSuccessMessage(`Uploaded "${item.name}" (${formatBytes(item.bytes)}).`);
-    setItems((prev) => [item, ...prev.filter((p) => p.id !== item.id)]);
+    updateItems([item, ...items.filter((p) => p.id !== item.id)]);
     router.refresh();
   }
 
@@ -140,13 +145,13 @@ export function MediaLibraryClient({
       }
 
       const removedName = deleteTarget.name;
-      setItems((prev) => prev.filter((item) => item.id !== deleteTarget.id));
+      updateItems(items.filter((item) => item.id !== deleteTarget.id));
       if (previewItem?.id === deleteTarget.id) {
         setPreviewItem(null);
       }
       setDeleteTarget(null);
       setErrorMessage(null);
-      setSuccessMessage(`Deleted "${removedName}" from this workspace.`);
+      setSuccessMessage(`Deleted "${removedName}".`);
       router.refresh();
     } catch {
       setDeleteError("Network error while deleting media. Please try again.");
@@ -159,57 +164,36 @@ export function MediaLibraryClient({
 
   return (
     <>
-      <div className="sf-enter">
+      {!embedded ? (
         <PageHeader
-          title="Media Library"
-          description="Upload, preview, and organize verified images for your active workspace."
+          title="Media"
+          description="Upload, preview, and reuse images for your business posts."
           actions={
-            <div className="flex flex-wrap items-center gap-2">
-              {storageStatus.provider === "cloudinary" ? (
-                <Badge variant="success" className="gap-1.5 py-1 text-xs">
-                  <Cloud className="size-3.5" aria-hidden />
-                  Cloudinary
-                </Badge>
-              ) : storageStatus.provider === "local" ? (
-                <Badge variant="muted" className="gap-1.5 py-1 text-xs">
-                  <HardDrive className="size-3.5" aria-hidden />
-                  Local dev storage
-                </Badge>
-              ) : (
-                <Badge variant="warning" className="gap-1.5 py-1 text-xs">
-                  <CircleAlert className="size-3.5" aria-hidden />
-                  Storage unconfigured
-                </Badge>
-              )}
-
-              {canUpload ? (
-                <Button
-                  type="button"
-                  disabled={!storageStatus.configured}
-                  onClick={() => fileInputRef.current?.click()}
-                >
+            canUpload ? (
+              storageStatus.configured ? (
+                <Button type="button" onClick={() => fileInputRef.current?.click()}>
                   <Upload className="size-4" aria-hidden />
                   Upload image
                 </Button>
-              ) : (
-                <Badge variant="muted" className="gap-1.5 py-1 text-xs capitalize">
-                  <Shield className="size-3.5" aria-hidden />
-                  Read-only ({roleLabel})
-                </Badge>
-              )}
-            </div>
+              ) : null
+            ) : (
+              <Badge variant="muted" className="gap-1.5 py-1 text-xs capitalize">
+                <Shield className="size-3.5" aria-hidden />
+                Read-only ({roleLabel})
+              </Badge>
+            )
           }
         />
-      </div>
+      ) : null}
 
       {!storageStatus.configured && storageStatus.errorMessage ? (
-        <div className="sf-enter sf-delay-1 mb-5">
+        <div className="mb-5">
           <FormAlert>{storageStatus.errorMessage}</FormAlert>
         </div>
       ) : null}
 
       {errorMessage ? (
-        <div className="sf-enter sf-delay-1 mb-5 flex items-start justify-between gap-2">
+        <div className="mb-5 flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <FormAlert>{errorMessage}</FormAlert>
           </div>
@@ -229,7 +213,7 @@ export function MediaLibraryClient({
       {successMessage ? (
         <div
           role="status"
-          className="sf-enter sf-delay-1 mb-5 flex items-center justify-between gap-2.5 rounded-xl border border-success/25 bg-success/10 px-4 py-3 text-sm text-success"
+          className="mb-5 flex items-center justify-between gap-2.5 rounded-xl border border-success/25 bg-success/10 px-4 py-3 text-sm text-success"
         >
           <div className="flex min-w-0 items-center gap-2.5">
             <CheckCircle2 className="size-4 shrink-0" aria-hidden />
@@ -248,33 +232,8 @@ export function MediaLibraryClient({
         </div>
       ) : null}
 
-      {/* Summary metrics */}
-      <section aria-label="Media summary" className="sf-enter sf-delay-1 mb-6 grid gap-4 sm:grid-cols-3">
-        <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
-          <p className="text-xs font-medium text-muted-foreground">Total assets</p>
-          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
-            {summary.totalCount}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">JPEG, PNG, and WebP images</p>
-        </div>
-        <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
-          <p className="text-xs font-medium text-muted-foreground">Storage used</p>
-          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
-            {formatBytes(summary.totalBytes)}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">10 MB max per image</p>
-        </div>
-        <div className="sf-card-surface rounded-2xl border border-border bg-card p-4">
-          <p className="text-xs font-medium text-muted-foreground">Attached to posts</p>
-          <p className="mt-2 text-2xl font-semibold tracking-[-0.02em] text-foreground tabular-nums">
-            {summary.attachedCount}
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">Protected from accidental deletion</p>
-        </div>
-      </section>
-
       {canUpload ? (
-        <section aria-label="Upload media" className="sf-enter sf-delay-2 mb-6">
+        <section aria-label="Upload media" className="mb-6">
           <MediaUploadZone
             disabled={!storageStatus.configured}
             fileInputRef={fileInputRef}
@@ -287,7 +246,7 @@ export function MediaLibraryClient({
       {/* Search & type filters */}
       <section
         aria-label="Filter media"
-        className="sf-enter sf-delay-2 mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+        className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
       >
         <div className="relative w-full sm:max-w-sm">
           <Search
@@ -348,53 +307,41 @@ export function MediaLibraryClient({
 
       {/* Media grid or empty states */}
       {items.length === 0 ? (
-        <div className="sf-enter sf-delay-3">
-          <EmptyState
-            icon={ImageIcon}
-            title="No media uploaded yet"
-            description={
-              canUpload
-                ? "Upload a JPEG, PNG, or WebP image (up to 10 MB) to start building your workspace library."
-                : "No images have been uploaded to this workspace yet. Ask an Owner, Admin, or Editor to upload media."
-            }
-            action={
-              canUpload && storageStatus.configured ? (
-                <Button type="button" onClick={() => fileInputRef.current?.click()}>
-                  <Upload className="size-4" aria-hidden />
-                  Upload first image
-                </Button>
-              ) : undefined
-            }
-          />
-        </div>
+        <EmptyState
+          icon={ImageIcon}
+          title="No media uploaded yet"
+          description={
+            canUpload
+              ? "Upload a JPEG, PNG, or WebP image (up to 10 MB) to reuse it across your posts."
+              : "No images have been uploaded for this business yet."
+          }
+        />
       ) : filteredItems.length === 0 ? (
-        <div className="sf-enter sf-delay-3">
-          <EmptyState
-            icon={Search}
-            title="No matching images"
-            description={
-              hasFilters
-                ? "No media files match your current search or format filter."
-                : "Try adjusting your filters."
-            }
-            action={
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setSearchQuery("");
-                  setMimeFilter("all");
-                }}
-              >
-                Clear filters
-              </Button>
-            }
-          />
-        </div>
+        <EmptyState
+          icon={Search}
+          title="No matching images"
+          description={
+            hasFilters
+              ? "No media files match your current search or format filter."
+              : "Try adjusting your filters."
+          }
+          action={
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setSearchQuery("");
+                setMimeFilter("all");
+              }}
+            >
+              Clear filters
+            </Button>
+          }
+        />
       ) : (
         <section
-          aria-label="Workspace media grid"
-          className="sf-enter sf-delay-3 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+          aria-label="Business media grid"
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
         >
           {filteredItems.map((item) => (
             <MediaCard
@@ -441,11 +388,11 @@ export function MediaLibraryClient({
                   <span>
                     This image is currently attached to {deleteTarget.attachedPostCount}{" "}
                     {deleteTarget.attachedPostCount === 1 ? "post" : "posts"}. Remove it from those
-                    posts before deleting to preserve content integrity.
+                    posts before deleting.
                   </span>
                 </span>
               ) : (
-                "This permanently removes the image record and stored file from your workspace. This action cannot be undone."
+                "This permanently removes the image from your business library. This action cannot be undone."
               )}
             </DialogDescription>
           </DialogHeader>

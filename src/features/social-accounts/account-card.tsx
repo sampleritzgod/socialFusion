@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { ArrowLeftRight, CheckCircle2, RefreshCw, ShieldAlert, Unplug } from "lucide-react";
+import { CheckCircle2, RefreshCw, ShieldAlert, Unplug } from "lucide-react";
 import { FormAlert } from "@/components/shared/form-alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,7 +28,6 @@ import { PlatformIcon } from "./platform-icon";
 export type SocialAccountCardData = {
   id: string;
   platform: SupportedPlatform;
-  platformAccountId: string;
   displayName: string;
   handle: string | null;
   avatarUrl: string | null;
@@ -39,11 +38,12 @@ export type SocialAccountCardData = {
   lastVerifiedAtLabel: string | null;
   tokenExpiresAtLabel: string | null;
   lastError: string | null;
-  addedByLabel: string;
 };
 
 function formatAccountType(platform: SupportedPlatform, accountType: string | null): string {
-  if (platform === "FACEBOOK") return accountType && accountType !== "PAGE" ? `${accountType} Page` : "Facebook Page";
+  if (platform === "FACEBOOK") {
+    return accountType && accountType !== "PAGE" ? `${accountType} Page` : "Facebook Page";
+  }
   if (platform === "INSTAGRAM") {
     if (accountType === "BUSINESS") return "Instagram Business";
     if (accountType === "CREATOR") return "Instagram Creator";
@@ -92,7 +92,7 @@ export function AccountCard({
     startTransition(async () => {
       const res = await verifySocialAccountAction(fd);
       if (res.ok) {
-        setActionNotice("Verified with Meta just now.");
+        setActionNotice("Connection is healthy.");
         router.refresh();
       } else if (res.message) {
         setActionError(res.message);
@@ -124,56 +124,58 @@ export function AccountCard({
           isDisconnected && "opacity-90",
         )}
       >
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            {account.avatarUrl && !avatarFailed ? (
-              <span className="relative size-10 shrink-0">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={account.avatarUrl}
-                  alt=""
-                  referrerPolicy="no-referrer"
-                  onError={() => setAvatarFailed(true)}
-                  className="size-10 rounded-xl object-cover ring-1 ring-border"
-                />
-                <span className="absolute -right-1 -bottom-1 flex size-4.5 items-center justify-center rounded-full border border-card bg-accent text-accent-foreground dark:text-[#5EBE97]">
-                  <PlatformIcon platform={account.platform} className="size-2.5" />
-                </span>
+        <div className="flex min-w-0 items-center gap-3">
+          {account.avatarUrl && !avatarFailed ? (
+            <span className="relative size-10 shrink-0">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={account.avatarUrl}
+                alt=""
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarFailed(true)}
+                className="size-10 rounded-xl object-cover ring-1 ring-border"
+              />
+              <span className="absolute -right-1 -bottom-1 flex size-4.5 items-center justify-center rounded-full border border-card bg-accent text-accent-foreground dark:text-[#5EBE97]">
+                <PlatformIcon platform={account.platform} className="size-2.5" />
               </span>
-            ) : (
-              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground ring-1 ring-inset ring-primary/15 dark:text-[#5EBE97] dark:ring-[#5EBE97]/25">
-                <PlatformIcon platform={account.platform} className="size-5" />
-              </span>
-            )}
-            <div className="min-w-0">
-              <h3 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-                {account.displayName}
-              </h3>
-              <p className="truncate text-xs text-muted-foreground">
-                {formattedHandle ? formattedHandle : meta.label}
-              </p>
-            </div>
+            </span>
+          ) : (
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground ring-1 ring-inset ring-primary/15 dark:text-[#5EBE97] dark:ring-[#5EBE97]/25">
+              <PlatformIcon platform={account.platform} className="size-5" />
+            </span>
+          )}
+          <div className="min-w-0">
+            <h3 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-foreground">
+              {account.displayName}
+            </h3>
+            <p className="truncate text-xs text-muted-foreground">
+              {formattedHandle ? formattedHandle : formatAccountType(account.platform, account.accountType)}
+            </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <Badge variant="outline">{formatAccountType(account.platform, account.accountType)}</Badge>
           {isConnected ? (
-            <Badge variant="success">Connected</Badge>
+            <Badge variant="success">Healthy</Badge>
           ) : needsReauth ? (
             <Badge variant="warning" className="gap-1">
               <ShieldAlert className="size-3" aria-hidden />
-              Reconnect required
+              Needs attention
             </Badge>
           ) : (
             <Badge variant="muted">Disconnected</Badge>
           )}
+
           {isConnected && account.platform === "FACEBOOK" ? (
             isFacebookPublishReady ? (
-              <Badge variant="success">Publishing ready</Badge>
+              <Badge variant="outline">Publishing enabled</Badge>
             ) : (
               <Badge variant="warning">Read-only</Badge>
             )
+          ) : null}
+
+          {isConnected && account.platform === "INSTAGRAM" ? (
+            <Badge variant="muted">Read-only</Badge>
           ) : null}
         </div>
 
@@ -185,43 +187,19 @@ export function AccountCard({
 
         <dl className="mt-auto grid min-w-0 gap-1.5 border-t border-border pt-3 text-xs text-muted-foreground">
           <div className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] items-center gap-2">
-            <dt className="shrink-0">Provider ID</dt>
-            <dd className="min-w-0 truncate text-right font-mono text-[11px] text-foreground/85">
-              {account.platformAccountId}
-            </dd>
-          </div>
-          <div className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] items-center gap-2">
-            <dt className="shrink-0">Last verified</dt>
+            <dt className="shrink-0">Last checked</dt>
             <dd className="min-w-0 truncate text-right tabular-nums">
               {account.lastVerifiedAtLabel ?? "Not verified"}
             </dd>
           </div>
-          <div className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] items-center gap-2">
-            <dt className="shrink-0">Token expiry</dt>
-            <dd className="min-w-0 truncate text-right tabular-nums">
-              {isDisconnected
-                ? "Cleared"
-                : account.tokenExpiresAtLabel ?? (account.platform === "FACEBOOK" ? "No fixed expiry" : "—")}
-            </dd>
-          </div>
-          <div className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] items-center gap-2">
-            <dt className="shrink-0">Scopes</dt>
-            <dd className="min-w-0 truncate text-right">
-              {account.scopes.length > 0 ? account.scopes.join(", ") : "—"}
-            </dd>
-          </div>
-          {account.platform === "FACEBOOK" && account.pageTasks.length > 0 ? (
+          {!isDisconnected && account.tokenExpiresAtLabel ? (
             <div className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] items-center gap-2">
-              <dt className="shrink-0">Page tasks</dt>
-              <dd className="min-w-0 truncate text-right font-mono text-[11px]">
-                {account.pageTasks.join(", ")}
+              <dt className="shrink-0">Token expires</dt>
+              <dd className="min-w-0 truncate text-right tabular-nums">
+                {account.tokenExpiresAtLabel}
               </dd>
             </div>
           ) : null}
-          <div className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] items-center gap-2">
-            <dt className="shrink-0">Connected by</dt>
-            <dd className="min-w-0 truncate text-right">{account.addedByLabel}</dd>
-          </div>
         </dl>
 
         {actionNotice ? (
@@ -239,6 +217,17 @@ export function AccountCard({
 
         {canManage ? (
           <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+            {isConnected &&
+            account.platform === "FACEBOOK" &&
+            !isFacebookPublishReady &&
+            providerConfigured ? (
+              <Button asChild variant="secondary" size="sm">
+                <a href="/api/integrations/facebook/start?intent=publish_upgrade">
+                  Enable publishing
+                </a>
+              </Button>
+            ) : null}
+
             {isConnected ? (
               <Button
                 type="button"
@@ -248,40 +237,17 @@ export function AccountCard({
                 onClick={handleVerify}
               >
                 <RefreshCw className={cn("size-3.5", pending && "animate-spin")} aria-hidden />
-                {pending ? "Verifying…" : "Verify"}
+                {pending ? "Checking…" : "Check health"}
               </Button>
             ) : null}
 
-            {isConnected && account.platform === "FACEBOOK" && !isFacebookPublishReady && providerConfigured ? (
-              <Button asChild size="sm">
-                <a href="/api/integrations/facebook/start?intent=publish_upgrade">
-                  Enable publishing
-                </a>
-              </Button>
-            ) : null}
-
-            {isConnected && providerConfigured && reconnectHref ? (
+            {(needsReauth || isDisconnected) && reconnectHref && providerConfigured ? (
               <Button asChild variant="secondary" size="sm">
                 <a href={reconnectHref}>
-                  <ArrowLeftRight className="size-3.5" aria-hidden />
-                  {account.platform === "FACEBOOK" ? "Change Page" : "Change account"}
+                  <RefreshCw className="size-3.5" aria-hidden />
+                  Reconnect
                 </a>
               </Button>
-            ) : null}
-
-            {(needsReauth || isDisconnected) && reconnectHref ? (
-              providerConfigured ? (
-                <Button asChild variant="secondary" size="sm">
-                  <a href={reconnectHref}>
-                    <RefreshCw className="size-3.5" aria-hidden />
-                    Reconnect
-                  </a>
-                </Button>
-              ) : (
-                <Button variant="secondary" size="sm" disabled title="Configure provider credentials on the server to reconnect.">
-                  Reconnect
-                </Button>
-              )
             ) : null}
 
             {!isDisconnected ? (
@@ -309,8 +275,8 @@ export function AccountCard({
           <DialogHeader>
             <DialogTitle>Disconnect {account.displayName}?</DialogTitle>
             <DialogDescription>
-              This revokes and clears the encrypted {meta.label} credentials stored in SocialFusion.
-              Existing workspace posts, target records, and organization data will be preserved.
+              This removes the stored {meta.label} credentials from SocialFusion. Your existing
+              posts and history will be preserved.
             </DialogDescription>
           </DialogHeader>
 
@@ -322,7 +288,12 @@ export function AccountCard({
                 Cancel
               </Button>
             </DialogClose>
-            <Button type="button" variant="destructive" disabled={pending} onClick={handleDisconnect}>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={pending}
+              onClick={handleDisconnect}
+            >
               {pending ? "Disconnecting…" : "Disconnect account"}
             </Button>
           </DialogFooter>

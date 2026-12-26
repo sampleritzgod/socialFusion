@@ -1,12 +1,12 @@
 import { connection } from "next/server";
-import { Building2 } from "lucide-react";
-import { EmptyState } from "@/components/shared/empty-state";
 import { PageHeader } from "@/components/shared/page-header";
+import { BusinessSetupCard } from "@/features/workspace/business-setup-card";
 import { PostStatus } from "@/generated/prisma/enums";
 import { getOrgContext } from "@/lib/dal";
 import { getDb } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { listWorkspaceMedia } from "@/services/media/media-service";
+import { getMediaStorageStatus } from "@/services/media/storage";
 import { POST_STATUS_VALUES, type PostStatusValue } from "@/schemas/post";
 import {
   listEligibleSocialAccounts,
@@ -14,11 +14,11 @@ import {
 } from "@/services/posts/post-service";
 import { PostsClient } from "./posts-client";
 
-/** Reads authenticated workspace-scoped drafts, eligible accounts, and media; render inside <Suspense>. */
+/** Reads authenticated business-scoped posts, eligible accounts, and media; render inside <Suspense>. */
 export async function PostsView({
   searchParams,
 }: {
-  searchParams: Promise<{ new?: string; status?: string }>;
+  searchParams: Promise<{ new?: string; status?: string; tab?: string }>;
 }) {
   await connection();
   const [{ active, user }, params] = await Promise.all([getOrgContext(), searchParams]);
@@ -27,14 +27,10 @@ export async function PostsView({
     return (
       <>
         <PageHeader
-          title="Posts"
-          description="Draft, organize, and prepare content for your workspace social accounts."
+          title="Publish"
+          description="Create, review, and publish content for your business."
         />
-        <EmptyState
-          icon={Building2}
-          title="No active workspace"
-          description="Create or select a workspace from the sidebar menu to view and create post drafts."
-        />
+        <BusinessSetupCard />
       </>
     );
   }
@@ -70,6 +66,10 @@ export async function PostsView({
   const canManage = can(active.role, "post:manage");
   const canApprove = can(active.role, "post:approve");
   const canPublish = can(active.role, "post:publish");
+  const canUploadMedia = can(active.role, "media:write");
+  const canManageMedia = can(active.role, "media:manage");
+  const mediaStorageStatus = getMediaStorageStatus();
+
   const requestedStatus = params.status?.toUpperCase();
   const initialStatusFilter: "all" | PostStatusValue =
     requestedStatus && (POST_STATUS_VALUES as readonly string[]).includes(requestedStatus)
@@ -87,9 +87,13 @@ export async function PostsView({
       canManage={canManage}
       canApprove={canApprove}
       canPublish={canPublish}
+      canUploadMedia={canUploadMedia}
+      canManageMedia={canManageMedia}
+      mediaStorageStatus={mediaStorageStatus}
       roleLabel={active.role.toLowerCase()}
       initialOpenComposer={canCreate && params.new === "1"}
       initialStatusFilter={initialStatusFilter}
+      initialTab={params.tab === "media" ? "media" : "posts"}
     />
   );
 }

@@ -239,9 +239,9 @@ export function PostDetailDialog({
   function statusDescription() {
     switch (post?.status) {
       case "PENDING_APPROVAL":
-        return "Submitted for workspace review. Withdraw to draft before editing content.";
+        return "Submitted for review. Withdraw to draft before editing content.";
       case "APPROVED":
-        return "Approved by a workspace reviewer and eligible to publish to authorized Facebook Pages.";
+        return "Approved and eligible to publish to authorized Facebook Pages.";
       case "REJECTED":
         return "Changes requested during review. Edit the content and resubmit for approval.";
       case "PUBLISHING":
@@ -324,7 +324,7 @@ export function PostDetailDialog({
                   </p>
                 </div>
                 <Button asChild variant="outline" size="sm">
-                  <Link href="/accounts">Reconnect account</Link>
+                  <Link href="/accounts">Reconnect in Channels</Link>
                 </Button>
               </div>
             ) : canPublish && isPublishableStatus && missingFbPublishScope ? (
@@ -477,7 +477,7 @@ export function PostDetailDialog({
               </h3>
               {post.targets.length === 0 ? (
                 <p className="text-xs text-muted-foreground">
-                  No target accounts selected (general workspace draft).
+                  No target accounts selected (general draft).
                 </p>
               ) : (
                 <div className="grid gap-2">

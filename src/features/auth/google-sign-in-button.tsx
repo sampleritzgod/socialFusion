@@ -27,16 +27,15 @@ function GoogleGlyph() {
   );
 }
 
-function SubmitButton({ configured, label }: { configured: boolean; label: string }) {
+function SubmitButton({ label }: { label: string }) {
   const { pending } = useFormStatus();
   return (
     <Button
       type="submit"
       variant="outline"
-      disabled={!configured || pending}
-      aria-disabled={!configured || pending}
+      disabled={pending}
+      aria-disabled={pending}
       className="h-10 w-full justify-center gap-2.5"
-      title={!configured ? "Set AUTH_GOOGLE_ID and AUTH_GOOGLE_SECRET on the server to enable Google sign-in." : undefined}
     >
       <GoogleGlyph />
       <span>{pending ? "Redirecting to Google…" : label}</span>
@@ -51,17 +50,13 @@ export function GoogleSignInButton({
   configured: boolean;
   label?: string;
 }) {
+  if (!configured) {
+    return null;
+  }
+
   return (
-    <div className="space-y-2">
-      <form action={googleSignInAction}>
-        <SubmitButton configured={configured} label={label} />
-      </form>
-      {!configured ? (
-        <p className="text-center text-[11px] text-muted-foreground">
-          Google sign-in is unavailable until <code className="font-mono">AUTH_GOOGLE_ID</code> and{" "}
-          <code className="font-mono">AUTH_GOOGLE_SECRET</code> are configured.
-        </p>
-      ) : null}
-    </div>
+    <form action={googleSignInAction}>
+      <SubmitButton label={label} />
+    </form>
   );
 }

@@ -61,6 +61,9 @@ export function PostComposerDialog({
   workspaceMedia,
   onSaved,
   defaultPlannedDateKey = null,
+  canUploadMedia = false,
+  mediaStorageConfigured = false,
+  onMediaUploaded,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -69,7 +72,11 @@ export function PostComposerDialog({
   workspaceMedia: MediaItemDTO[];
   onSaved: (post: PostItemDTO, mode: "created" | "updated") => void;
   defaultPlannedDateKey?: string | null;
+  canUploadMedia?: boolean;
+  mediaStorageConfigured?: boolean;
+  onMediaUploaded?: (item: MediaItemDTO) => void;
 }) {
+  const [composerMode, setComposerMode] = useState<"write" | "preview">("write");
   const [title, setTitle] = useState(editingPost?.title ?? "");
   const [content, setContent] = useState(editingPost?.content ?? "");
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>(
@@ -262,17 +269,152 @@ export function PostComposerDialog({
         <DialogContent className="flex max-h-[90vh] max-w-2xl flex-col gap-0 overflow-hidden p-0">
           <DialogHeader className="border-b border-border px-6 py-4">
             <div className="flex flex-wrap items-center gap-2 pr-6">
-              <DialogTitle>{editingPost ? "Edit post" : "New draft"}</DialogTitle>
+              <DialogTitle>{editingPost ? "Edit post" : "Create post"}</DialogTitle>
               <PostStatusBadge status={editingPost?.status ?? "DRAFT"} />
             </div>
             <DialogDescription>
-              Compose content, select verified accounts with optional per-platform overrides, attach
-              library media, and optionally set an editorial planning date. Saving never schedules
-              or publishes a post.
+              Write your caption, choose target channels, attach or upload media, and preview before
+              saving. Saving does not publish automatically.
             </DialogDescription>
+            <div
+              role="tablist"
+              aria-label="Composer mode"
+              className="mt-2 inline-flex w-fit items-center gap-1 rounded-xl border border-border bg-secondary/50 p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={composerMode === "write"}
+                onClick={() => setComposerMode("write")}
+                className={cn(
+                  "cursor-pointer rounded-lg px-3 py-1 text-xs font-medium transition-colors",
+                  composerMode === "write"
+                    ? "bg-card text-foreground shadow-[0_1px_2px_rgba(7,29,22,0.08)] dark:bg-[#103227] dark:text-[#5EBE97]"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Write
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={composerMode === "preview"}
+                onClick={() => setComposerMode("preview")}
+                className={cn(
+                  "cursor-pointer rounded-lg px-3 py-1 text-xs font-medium transition-colors",
+                  composerMode === "preview"
+                    ? "bg-card text-foreground shadow-[0_1px_2px_rgba(7,29,22,0.08)] dark:bg-[#103227] dark:text-[#5EBE97]"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Preview
+              </button>
+            </div>
           </DialogHeader>
 
           <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+            {composerMode === "preview" ? (
+              <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto px-6 py-5">
+                {error ? <FormAlert>{error}</FormAlert> : null}
+                {selectedAccountIds.length === 0 ? (
+                  <div className="rounded-2xl border border-border bg-card p-5">
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        {title.trim() || "Draft preview"}
+                      </span>
+                      <span className="text-[11px] text-muted-foreground">No channel selected</span>
+                    </div>
+                    {content.trim() ? (
+                      <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground">
+                        {content}
+                      </p>
+                    ) : (
+                      <p className="text-sm text-muted-foreground italic">
+                        Write a caption to preview how your post will read.
+                      </p>
+                    )}
+                    {attachedMedia.length > 0 ? (
+                      <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                        {attachedMedia.map((media) => (
+                          <div
+                            key={media.id}
+                            className="aspect-square overflow-hidden rounded-xl border border-border bg-secondary/40"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={media.fileUrl}
+                              alt={media.name}
+                              className="size-full object-cover"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  selectedAccountIds.map((accountId) => {
+                    const account = accountMap.get(accountId);
+                    if (!account) return null;
+                    const effectiveCaption = getEffectiveTargetCaption(
+                      content,
+                      targetOverrides[accountId] ?? "",
+                    );
+                    const handle = formatAccountHandle(account.platform, account.handle);
+                    return (
+                      <div
+                        key={accountId}
+                        className="rounded-2xl border border-border bg-card p-5"
+                      >
+                        <div className="mb-3 flex items-center gap-2.5 border-b border-border pb-3">
+                          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground dark:text-[#5EBE97]">
+                            <PlatformIcon platform={account.platform} className="size-4" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold text-foreground">
+                              {account.displayName}
+                            </p>
+                            <p className="truncate text-xs text-muted-foreground">
+                              {handle ?? PLATFORM_META[account.platform].shortLabel}
+                            </p>
+                          </div>
+                          {targetOverrides[accountId]?.trim() ? (
+                            <span className="rounded-md bg-secondary px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                              Custom caption
+                            </span>
+                          ) : null}
+                        </div>
+                        {effectiveCaption.trim() ? (
+                          <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground">
+                            {effectiveCaption}
+                          </p>
+                        ) : (
+                          <p className="text-sm text-muted-foreground italic">
+                            Write a caption to preview how your post will read.
+                          </p>
+                        )}
+                        {attachedMedia.length > 0 ? (
+                          <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                            {attachedMedia.map((media) => (
+                              <div
+                                key={media.id}
+                                className="aspect-square overflow-hidden rounded-xl border border-border bg-secondary/40"
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={media.fileUrl}
+                                  alt={media.name}
+                                  className="size-full object-cover"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            ) : (
             <div className="grid min-h-0 flex-1 gap-5 overflow-y-auto px-6 py-5">
               {error ? <FormAlert>{error}</FormAlert> : null}
 
@@ -357,11 +499,11 @@ export function PostComposerDialog({
                       <Link2 className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
                       <p>
                         No verified, active social accounts are connected yet. You can still save
-                        this as a general workspace draft or connect an account first.
+                        this as a draft or connect an account first.
                       </p>
                     </div>
                     <Button asChild variant="outline" size="sm">
-                      <Link href="/accounts">Social Accounts</Link>
+                      <Link href="/accounts">Channels</Link>
                     </Button>
                   </div>
                 ) : (
@@ -528,20 +670,20 @@ export function PostComposerDialog({
                     onClick={() => setPickerOpen(true)}
                   >
                     <ImagePlus className="size-3.5" aria-hidden />
-                    {attachedMedia.length > 0 ? "Change media" : "Attach media"}
+                    {attachedMedia.length > 0 ? "Change media" : "Choose or upload media"}
                   </Button>
                 </div>
 
                 {attachedMedia.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-border bg-secondary/25 px-4 py-3 text-xs text-muted-foreground">
-                    No images attached. Select verified images from your workspace Media Library.
+                    No images attached. Choose existing images or upload a new image.
                   </p>
                 ) : (
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                     {attachedMedia.map((media) => (
                       <div
                         key={media.id}
-                        className="group relative overflow-hidden rounded-xl border border-border bg-secondary/40"
+                        className="flex flex-col overflow-hidden rounded-xl border border-border bg-secondary/40"
                       >
                         <button
                           type="button"
@@ -556,17 +698,21 @@ export function PostComposerDialog({
                             className="size-full object-cover"
                           />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => removeMedia(media.id)}
-                          aria-label={`Remove ${media.name}`}
-                          className="absolute top-1.5 right-1.5 flex size-6 cursor-pointer items-center justify-center rounded-full border border-border bg-card/90 text-foreground hover:bg-destructive hover:text-destructive-foreground"
-                        >
-                          <Trash2 className="size-3" aria-hidden />
-                        </button>
-                        <p className="truncate border-t border-border bg-card px-2 py-1 text-[10px] font-medium text-foreground">
-                          {media.name}
-                        </p>
+                        <div className="flex flex-col gap-1 border-t border-border bg-card p-2">
+                          <p className="truncate text-[10px] font-medium text-foreground">
+                            {media.name}
+                          </p>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => removeMedia(media.id)}
+                            className="h-6 justify-center gap-1 px-1.5 text-[11px] text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            <Trash2 className="size-3" aria-hidden />
+                            Remove
+                          </Button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -608,6 +754,7 @@ export function PostComposerDialog({
                 </p>
               </div>
             </div>
+            )}
 
             <DialogFooter className="border-t border-border px-6 py-4">
               <Button
@@ -638,6 +785,9 @@ export function PostComposerDialog({
         mediaItems={workspaceMedia}
         selectedIds={selectedMediaIds}
         onConfirm={setSelectedMediaIds}
+        canUpload={canUploadMedia}
+        storageConfigured={mediaStorageConfigured}
+        onMediaUploaded={onMediaUploaded}
       />
 
       <MediaPreviewDialog
