@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { SUPPORTED_PLATFORMS, type SupportedPlatform } from "@/config/platforms";
+import {
+  SUPPORTED_PLATFORMS,
+  type AccountPublishCapabilityState,
+  type SupportedPlatform,
+} from "@/config/platforms";
 import { mediaIdSchema, type MediaItemDTO } from "./media";
 
 export const POST_TITLE_MAX = 160;
@@ -154,6 +158,8 @@ export type EligibleSocialAccountDTO = {
   avatarUrl: string | null;
   status: "ACTIVE" | "REAUTH_REQUIRED" | "REVOKED" | "DISABLED";
   lastVerifiedAtIso: string | null;
+  publishCapabilityState?: AccountPublishCapabilityState;
+  publishCapabilityLabel?: string;
 };
 
 export type PostTargetDTO = {
@@ -171,6 +177,10 @@ export type PostTargetDTO = {
   errorMessage: string | null;
   attemptCount: number;
   hasPublishPermission: boolean;
+  canPublishPlatform: boolean;
+  publishCapabilityState: AccountPublishCapabilityState;
+  publishCapabilityReason: string | null;
+  publishUpgradePath: string | null;
 };
 
 export type PublishAttemptDTO = {

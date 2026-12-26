@@ -1,4 +1,4 @@
-import type { SupportedPlatform } from "@/config/platforms";
+import { PLATFORM_META, type SupportedPlatform } from "@/config/platforms";
 
 export type PlatformMediaType = "IMAGE" | "VIDEO";
 
@@ -85,6 +85,11 @@ export function getEffectiveTargetCaption(
   return trimmedOverride.length > 0 ? trimmedOverride : baseContent.trim();
 }
 
+function formatMimeShortLabel(mime: string): string {
+  const slash = mime.indexOf("/");
+  return (slash >= 0 ? mime.slice(slash + 1) : mime).toUpperCase();
+}
+
 export function validatePostForTargets(input: {
   content: string;
   targets: readonly {
@@ -106,6 +111,7 @@ export function validatePostForTargets(input: {
 
   for (const target of input.targets) {
     const constraint = PLATFORM_CONSTRAINTS[target.platform];
+    const platformLabel = PLATFORM_META[target.platform].shortLabel;
     const effectiveCaption = getEffectiveTargetCaption(input.content, target.contentOverride);
 
     if (effectiveCaption.length > constraint.maxCaptionLength) {
@@ -126,7 +132,7 @@ export function validatePostForTargets(input: {
         displayName: target.displayName,
         severity: "warning",
         code: "UNSUPPORTED_MEDIA_TYPE",
-        message: `${target.displayName} (YouTube) requires video uploads. Attached images are not supported for YouTube publishing.`,
+        message: `${target.displayName} (${platformLabel}) requires video uploads. Attached images are not supported for ${platformLabel} publishing.`,
       });
     } else if (constraint.maxImages > 0 && imageCount > constraint.maxImages) {
       issues.push({
@@ -139,27 +145,28 @@ export function validatePostForTargets(input: {
       });
     }
 
-    if (target.platform === "INSTAGRAM") {
-      if (input.media.length === 0) {
-        issues.push({
-          socialAccountId: target.socialAccountId,
-          platform: target.platform,
-          displayName: target.displayName,
-          severity: "warning",
-          code: "MEDIA_REQUIRED_FOR_PUBLISH",
-          message: "Instagram feed posts require at least 1 media attachment before publishing.",
-        });
-      }
+    if (constraint.requiresMediaForPublish && input.media.length === 0) {
+      issues.push({
+        socialAccountId: target.socialAccountId,
+        platform: target.platform,
+        displayName: target.displayName,
+        severity: "warning",
+        code: "MEDIA_REQUIRED_FOR_PUBLISH",
+        message: `${platformLabel} feed posts require at least 1 media attachment before publishing.`,
+      });
+    }
 
-      if (imageMedia.some((m) => m.mimeType !== "image/jpeg")) {
+    if (constraint.recommendedImageMimes && constraint.recommendedImageMimes.length > 0) {
+      const allowed = new Set(constraint.recommendedImageMimes.map((m) => m.toLowerCase()));
+      if (imageMedia.some((m) => !allowed.has(m.mimeType.toLowerCase()))) {
+        const expected = constraint.recommendedImageMimes.map(formatMimeShortLabel).join("/");
         issues.push({
           socialAccountId: target.socialAccountId,
           platform: target.platform,
           displayName: target.displayName,
           severity: "warning",
           code: "MEDIA_FORMAT_ADVISORY",
-          message:
-            "Instagram Graph API requires JPEG for live image publishing; PNG/WebP files will need conversion.",
+          message: `${platformLabel} Graph API requires ${expected} for live image publishing; PNG/WebP files will need conversion.`,
         });
       }
     }

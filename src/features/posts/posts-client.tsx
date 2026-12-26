@@ -548,7 +548,10 @@ export function PostsClient({
                 const allowEdit = canEditPost(post);
                 const allowDelete = canDeletePost(post);
                 const isReviewAction = canApprove && post.status === "PENDING_APPROVAL";
-                const isPublishAction = canPublish && post.status === "APPROVED";
+                const isPublishAction =
+                  canPublish &&
+                  post.status === "APPROVED" &&
+                  post.targets.some((t) => t.canPublishPlatform);
                 const isSubmitAction = allowEdit && post.status === "DRAFT";
 
                 return (

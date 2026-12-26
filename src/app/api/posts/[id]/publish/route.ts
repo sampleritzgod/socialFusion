@@ -6,6 +6,10 @@ import { getDb } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { TenantForbiddenError, TenantNotFoundError } from "@/lib/tenant";
 import { postIdSchema } from "@/schemas/post";
+import {
+  PlatformPublishValidationError,
+  PlatformUnsupportedOperationError,
+} from "@/services/platforms/types";
 import { FacebookPublishValidationError } from "@/services/publishing/facebook-publisher";
 import {
   publishApprovedPost,
@@ -87,7 +91,12 @@ export async function POST(
     revalidatePath("/accounts");
     return NextResponse.json({ item }, { status: 200, headers: NO_STORE_HEADERS });
   } catch (err) {
-    if (err instanceof FacebookPublishValidationError || err instanceof PublishCapabilityError) {
+    if (
+      err instanceof FacebookPublishValidationError ||
+      err instanceof PlatformPublishValidationError ||
+      err instanceof PlatformUnsupportedOperationError ||
+      err instanceof PublishCapabilityError
+    ) {
       return NextResponse.json({ error: err.message }, { status: 422, headers: NO_STORE_HEADERS });
     }
     if (

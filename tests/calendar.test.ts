@@ -108,6 +108,10 @@ describe("timezone boundary date bucketing & filtering", () => {
           errorMessage: null,
           attemptCount: 0,
           hasPublishPermission: false,
+          canPublishPlatform: true,
+          publishCapabilityState: "connected_not_authorized_for_publishing",
+          publishCapabilityReason: "Missing Facebook publishing permission.",
+          publishUpgradePath: "/api/integrations/facebook/start?intent=publish_upgrade",
         },
       ],
     });
@@ -130,6 +134,10 @@ describe("timezone boundary date bucketing & filtering", () => {
           errorMessage: null,
           attemptCount: 0,
           hasPublishPermission: false,
+          canPublishPlatform: false,
+          publishCapabilityState: "connected_not_authorized_for_publishing",
+          publishCapabilityReason: "Instagram live publishing is not enabled yet.",
+          publishUpgradePath: null,
         },
       ],
     });

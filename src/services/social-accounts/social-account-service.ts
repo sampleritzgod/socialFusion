@@ -12,11 +12,14 @@ import {
   TenantForbiddenError,
   type TenantContext,
 } from "@/lib/tenant";
-import { MetaTokenInvalidError, verifyFacebookPageAccess } from "@/services/integrations/facebook-oauth";
+import type { SupportedPlatform } from "@/config/platforms";
+import { MetaTokenInvalidError } from "@/services/integrations/facebook-oauth";
+import { getPlatformIntegration } from "@/services/platforms/registry";
 import {
-  refreshInstagramLongLivedToken,
-  verifyInstagramProfessionalProfile,
-} from "@/services/integrations/instagram-oauth";
+  PlatformTokenInvalidError,
+  PlatformUnsupportedOperationError,
+  type PlatformVerifyOverrides,
+} from "@/services/platforms/types";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -152,7 +155,7 @@ export async function persistVerifiedLiveSocialAccount(
   db: Db,
   ctx: TenantContext,
   input: {
-    platform: "FACEBOOK" | "INSTAGRAM";
+    platform: SupportedPlatform;
     platformAccountId: string;
     displayName: string;
     handle: string | null;
@@ -168,6 +171,10 @@ export async function persistVerifiedLiveSocialAccount(
 ): Promise<SocialAccountSummary> {
   if (!can(ctx.role, "account:manage")) {
     throw new TenantForbiddenError("You do not have permission to manage social accounts.");
+  }
+  const integration = getPlatformIntegration(input.platform);
+  if (!integration.connection.isImplemented) {
+    throw new UnsupportedIntegrationPlatformError();
   }
   await assertOrgMember(db, ctx.organizationId, ctx.userId);
 
@@ -240,16 +247,11 @@ export async function persistVerifiedLiveSocialAccount(
   });
 }
 
-type ConnectionVerifiers = {
-  verifyFacebookPage?: typeof verifyFacebookPageAccess;
-  verifyInstagramProfile?: typeof verifyInstagramProfessionalProfile;
-  refreshInstagramToken?: typeof refreshInstagramLongLivedToken;
-};
+type ConnectionVerifiers = PlatformVerifyOverrides;
 
 /**
- * Re-verifies an existing connected Facebook Page or Instagram Professional
- * account against Meta's official API. Marks revoked/expired credentials as
- * `REAUTH_REQUIRED` and clears the invalid token.
+ * Re-verifies an existing connected social account through its platform adapter.
+ * Marks revoked/expired credentials as `REAUTH_REQUIRED` and clears the invalid token.
  */
 export async function verifySocialAccountConnection(
   db: Db,
@@ -277,7 +279,8 @@ export async function verifySocialAccountConnection(
     "Social account",
   );
 
-  if (record.platform !== "FACEBOOK" && record.platform !== "INSTAGRAM") {
+  const integration = getPlatformIntegration(record.platform);
+  if (!integration.capabilities.verifyImplemented) {
     throw new UnsupportedIntegrationPlatformError();
   }
 
@@ -310,69 +313,46 @@ export async function verifySocialAccountConnection(
   }
 
   try {
-    if (record.platform === "FACEBOOK") {
-      const verifyFn = verifiers.verifyFacebookPage ?? verifyFacebookPageAccess;
-      const verified = await verifyFn(record.platformAccountId, accessToken);
-      await db.socialAccount.updateMany({
-        where: scopeRecordByOrg(ctx, record.id),
-        data: {
-          displayName: verified.name,
-          handle: verified.username,
-          avatarUrl: verified.avatarUrl,
-          accountType: verified.category ?? "PAGE",
-          status: SocialAccountStatus.ACTIVE,
-          lastVerifiedAt: new Date(),
-          lastError: null,
-        },
-      });
-    } else {
-      const verifyFn = verifiers.verifyInstagramProfile ?? verifyInstagramProfessionalProfile;
-      const refreshFn = verifiers.refreshInstagramToken ?? refreshInstagramLongLivedToken;
-      let nextTokenEnc: string | undefined;
-      let nextKeyVersion: number | undefined;
-      let nextExpiresAt = record.tokenExpiresAt;
+    const verified = await integration.verifyAccount(
+      {
+        platformAccountId: record.platformAccountId,
+        accessToken,
+        tokenExpiresAt: record.tokenExpiresAt,
+        createdAt: record.createdAt,
+      },
+      verifiers,
+    );
 
-      // Refresh Instagram long-lived token if within 14 days of expiry and >= 24h old.
-      const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
-      const oneDayMs = 24 * 60 * 60 * 1000;
-      if (
-        record.tokenExpiresAt &&
-        record.tokenExpiresAt.getTime() - Date.now() < fourteenDaysMs &&
-        Date.now() - record.createdAt.getTime() >= oneDayMs
-      ) {
-        try {
-          const refreshed = await refreshFn(accessToken);
-          accessToken = refreshed.accessToken;
-          nextExpiresAt = refreshed.expiresAt;
-          const encrypted = encryptToken(accessToken, aad);
-          nextTokenEnc = encrypted.ciphertext;
-          nextKeyVersion = encrypted.keyVersion;
-        } catch (refreshErr) {
-          if (refreshErr instanceof MetaTokenInvalidError) {
-            throw refreshErr;
-          }
-          // Non-fatal refresh failure; still proceed with verification call below.
-        }
-      }
+    const encryptedRefresh = verified.refreshedToken
+      ? encryptToken(verified.refreshedToken.accessToken, aad)
+      : null;
 
-      const verified = await verifyFn(accessToken);
-      await db.socialAccount.updateMany({
-        where: scopeRecordByOrg(ctx, record.id),
-        data: {
-          displayName: verified.displayName,
-          handle: verified.username,
-          avatarUrl: verified.avatarUrl,
-          accountType: verified.accountType,
-          status: SocialAccountStatus.ACTIVE,
-          lastVerifiedAt: new Date(),
-          lastError: null,
-          ...(nextTokenEnc ? { accessTokenEnc: nextTokenEnc, encryptionKeyVersion: nextKeyVersion } : {}),
-          ...(nextExpiresAt ? { tokenExpiresAt: nextExpiresAt } : {}),
-        },
-      });
-    }
+    await db.socialAccount.updateMany({
+      where: scopeRecordByOrg(ctx, record.id),
+      data: {
+        displayName: verified.displayName,
+        handle: verified.handle,
+        avatarUrl: verified.avatarUrl,
+        accountType: verified.accountType,
+        status: SocialAccountStatus.ACTIVE,
+        lastVerifiedAt: new Date(),
+        lastError: null,
+        ...(encryptedRefresh
+          ? {
+              accessTokenEnc: encryptedRefresh.ciphertext,
+              encryptionKeyVersion: encryptedRefresh.keyVersion,
+            }
+          : {}),
+        ...(verified.refreshedToken?.expiresAt
+          ? { tokenExpiresAt: verified.refreshedToken.expiresAt }
+          : {}),
+      },
+    });
   } catch (error) {
-    if (error instanceof MetaTokenInvalidError) {
+    if (error instanceof PlatformUnsupportedOperationError) {
+      throw new UnsupportedIntegrationPlatformError();
+    }
+    if (error instanceof MetaTokenInvalidError || error instanceof PlatformTokenInvalidError) {
       await db.socialAccount.updateMany({
         where: scopeRecordByOrg(ctx, record.id),
         data: {

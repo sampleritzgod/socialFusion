@@ -144,18 +144,20 @@ export function PostDetailDialog({
     (post.status === "DRAFT" || post.status === "REJECTED" || post.status === "APPROVED");
   const canReview = canApprove && post.status === "PENDING_APPROVAL";
 
-  const fbTargetsToPublish = post.targets.filter(
-    (t) => t.platform === "FACEBOOK" && (t.status === "QUEUED" || t.status === "FAILED"),
+  const publishableTargets = post.targets.filter(
+    (t) => t.canPublishPlatform && (t.status === "QUEUED" || t.status === "FAILED"),
   );
+  const nonPublishableTargets = post.targets.filter((t) => !t.canPublishPlatform);
   const hasUncertainAttempt = post.attempts.some((a) => a.status === "UNCERTAIN");
-  const missingFbPublishScope = fbTargetsToPublish.some((t) => !t.hasPublishPermission);
-  const needsAccountReconnect = fbTargetsToPublish.some((t) => t.accountStatus !== "ACTIVE");
+  const missingPublishAuthTarget = publishableTargets.find(
+    (t) => t.accountStatus === "ACTIVE" && !t.hasPublishPermission,
+  );
+  const needsAccountReconnect = publishableTargets.some((t) => t.accountStatus !== "ACTIVE");
   const isPublishableStatus =
     post.status === "APPROVED" || post.status === "FAILED" || post.status === "PARTIALLY_FAILED";
   const canInitiatePublish =
-    canPublish && isPublishableStatus && fbTargetsToPublish.length > 0 && !hasUncertainAttempt;
-  const publishBlockedReason =
-    missingFbPublishScope || needsAccountReconnect;
+    canPublish && isPublishableStatus && publishableTargets.length > 0 && !hasUncertainAttempt;
+  const publishBlockedReason = Boolean(missingPublishAuthTarget) || needsAccountReconnect;
 
   async function runWorkflowAction(
     action: "submit" | "withdraw" | "approve" | "reject" | "publish",
@@ -194,7 +196,7 @@ export function PostDetailDialog({
         reject: `Rejected "${label}" with feedback.`,
         publish:
           payload.item.status === "PUBLISHED"
-            ? `Published "${label}" to Facebook.`
+            ? `Published "${label}".`
             : payload.item.status === "PARTIALLY_FAILED"
               ? `Published "${label}" with partial failures. Review target statuses.`
               : `Publishing finished for "${label}" with failures. Review error details.`,
@@ -241,11 +243,11 @@ export function PostDetailDialog({
       case "PENDING_APPROVAL":
         return "Submitted for review. Withdraw to draft before editing content.";
       case "APPROVED":
-        return "Approved and eligible to publish to authorized Facebook Pages.";
+        return "Approved and eligible to publish to authorized channels.";
       case "REJECTED":
         return "Changes requested during review. Edit the content and resubmit for approval.";
       case "PUBLISHING":
-        return "Publishing in progress with Meta Graph API.";
+        return "Publishing in progress.";
       case "PUBLISHED":
         return "Confirmed published to external platform account(s).";
       case "PARTIALLY_FAILED":
@@ -293,8 +295,11 @@ export function PostDetailDialog({
               >
                 <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden />
                 <p>
-                  Approved and eligible to publish to connected Facebook Pages with{" "}
-                  <code className="font-mono">pages_manage_posts</code> permission.
+                  {publishableTargets.length > 0
+                    ? "Approved and eligible to publish to authorized connected channels."
+                    : nonPublishableTargets.length > 0
+                      ? "Approved. Live publishing is not available yet for the selected platform(s)."
+                      : "Approved. Connect and select an authorized channel before publishing."}
                 </p>
               </div>
             ) : null}
@@ -307,7 +312,7 @@ export function PostDetailDialog({
                 <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
                 <p>
                   A previous publishing attempt timed out or returned an ambiguous result. Verify on
-                  your Facebook Page before retrying so a duplicate post is not created.
+                  the platform before retrying so a duplicate post is not created.
                 </p>
               </div>
             ) : null}
@@ -320,14 +325,14 @@ export function PostDetailDialog({
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
                   <p>
-                    One or more target Facebook Pages require reconnection before publishing.
+                    One or more target channels require reconnection before publishing.
                   </p>
                 </div>
                 <Button asChild variant="outline" size="sm">
                   <Link href="/accounts">Reconnect in Channels</Link>
                 </Button>
               </div>
-            ) : canPublish && isPublishableStatus && missingFbPublishScope ? (
+            ) : canPublish && isPublishableStatus && missingPublishAuthTarget ? (
               <div
                 role="note"
                 className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/35 bg-warning/10 px-4 py-3 text-xs text-warning"
@@ -335,16 +340,15 @@ export function PostDetailDialog({
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
                   <p>
-                    Facebook publishing permission (<code className="font-mono">pages_manage_posts</code>{" "}
-                    &amp; <code className="font-mono">CREATE_CONTENT</code>) is required before
-                    publishing to this Page.
+                    {missingPublishAuthTarget.publishCapabilityReason ??
+                      `${missingPublishAuthTarget.displayName} is not authorized for publishing yet.`}
                   </p>
                 </div>
-                <Button asChild variant="outline" size="sm">
-                  <a href="/api/integrations/facebook/start?intent=publish_upgrade">
-                    Enable Facebook publishing
-                  </a>
-                </Button>
+                {missingPublishAuthTarget.publishUpgradePath ? (
+                  <Button asChild variant="outline" size="sm">
+                    <a href={missingPublishAuthTarget.publishUpgradePath}>Enable publishing</a>
+                  </Button>
+                ) : null}
               </div>
             ) : null}
 
@@ -353,12 +357,14 @@ export function PostDetailDialog({
               <section className="space-y-3 rounded-xl border border-primary/30 bg-accent/60 p-4 dark:border-[#5EBE97]/30 dark:bg-[#103227]/60">
                 <div className="space-y-0.5">
                   <h3 className="text-sm font-semibold text-foreground">
-                    Publish live to Facebook?
+                    Publish live now?
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    This will immediately send a real public post via the official Meta Graph API to{" "}
+                    This will immediately send a real public post to{" "}
                     <strong>
-                      {fbTargetsToPublish.map((t) => t.displayName).join(", ")}
+                      {publishableTargets
+                        .map((t) => `${t.displayName} (${PLATFORM_META[t.platform].shortLabel})`)
+                        .join(", ")}
                     </strong>
                     .
                   </p>

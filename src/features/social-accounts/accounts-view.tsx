@@ -5,12 +5,7 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { FormAlert } from "@/components/shared/form-alert";
 import { PageHeader } from "@/components/shared/page-header";
 import { Badge } from "@/components/ui/badge";
-import {
-  isFacebookIntegrationConfigured,
-  isInstagramIntegrationConfigured,
-} from "@/config/env";
 import { BusinessSetupCard } from "@/features/workspace/business-setup-card";
-import { isTokenEncryptionConfigured } from "@/lib/crypto/token-encryption";
 import { getOrgContext } from "@/lib/dal";
 import { getDb } from "@/lib/db";
 import { can } from "@/lib/permissions";
@@ -19,9 +14,13 @@ import {
   FB_SELECT_COOKIE,
   readPendingOAuthSelection,
 } from "@/services/integrations/oauth-state";
+import {
+  getPlatformIntegration,
+  listPlatformAvailabilitySnapshots,
+} from "@/services/platforms/registry";
 import { listConnectedSocialAccounts } from "@/services/social-accounts/social-account-service";
 import { AccountCard, type SocialAccountCardData } from "./account-card";
-import { ConnectChannelMenu } from "./connect-channel-menu";
+import { ConnectChannelMenu, type ConnectablePlatformOption } from "./connect-channel-menu";
 import { FacebookPageSelectorDialog } from "./facebook-page-selector-dialog";
 import { PlatformIcon } from "./platform-icon";
 
@@ -82,7 +81,7 @@ type PendingFacebookPayload = {
   pages: DiscoveredFacebookPage[];
 };
 
-/** Reads the authenticated session and business-scoped verified channels; render inside <Suspense>. */
+/** Reads the authenticated session and business-scoped channels; render inside <Suspense>. */
 export async function AccountsView({
   searchParams,
 }: {
@@ -110,10 +109,9 @@ export async function AccountsView({
     role: active.role,
   };
 
-  const encryptionConfigured = isTokenEncryptionConfigured();
-  const facebookConfigured = encryptionConfigured && isFacebookIntegrationConfigured();
-  const instagramConfigured = encryptionConfigured && isInstagramIntegrationConfigured();
   const canManage = can(active.role, "account:manage");
+  const platformSnapshots = listPlatformAvailabilitySnapshots();
+  const snapshotMap = new Map(platformSnapshots.map((s) => [s.platform, s]));
 
   const accounts = await listConnectedSocialAccounts(db, ctx);
 
@@ -147,65 +145,61 @@ export async function AccountsView({
   const successMessage =
     typeof params.connected === "string" ? SUCCESS_MESSAGES[params.connected] ?? null : null;
 
-  const connectedFacebookAccounts = accounts.filter(
-    (a) => a.platform === "FACEBOOK" && a.status === "ACTIVE" && Boolean(a.lastVerifiedAt),
-  );
-  const facebookNeedsAttention = accounts.some(
-    (a) => a.platform === "FACEBOOK" && a.status === "REAUTH_REQUIRED",
-  );
-  const connectedFacebookCount = connectedFacebookAccounts.length;
-  const connectedFacebookPageIds = connectedFacebookAccounts.map((a) => a.platformAccountId);
+  const connectedFacebookPageIds = accounts
+    .filter((a) => a.platform === "FACEBOOK" && a.status === "ACTIVE" && Boolean(a.lastVerifiedAt))
+    .map((a) => a.platformAccountId);
 
-  const connectedInstagramCount = accounts.filter(
-    (a) => a.platform === "INSTAGRAM" && a.status === "ACTIVE" && Boolean(a.lastVerifiedAt),
-  ).length;
-  const instagramNeedsAttention = accounts.some(
-    (a) => a.platform === "INSTAGRAM" && a.status === "REAUTH_REQUIRED",
-  );
-
-  const cards: SocialAccountCardData[] = accounts.map((account) => ({
-    id: account.id,
-    platform: account.platform,
-    displayName: account.displayName,
-    handle: account.handle,
-    avatarUrl: account.avatarUrl,
-    accountType: account.accountType,
-    status: account.status,
-    scopes: account.scopes,
-    pageTasks: account.pageTasks,
-    lastVerifiedAtLabel: formatDateTimeUtc(account.lastVerifiedAt),
-    tokenExpiresAtLabel: formatShortDate(account.tokenExpiresAt),
-    lastError: account.lastError,
-  }));
-
-  const platformStatus = (
-    connectedCount: number,
-    needsAttention: boolean,
-    configured: boolean,
-  ): { label: string; variant: "success" | "warning" | "muted" } => {
-    if (needsAttention) return { label: "Needs attention", variant: "warning" };
-    if (connectedCount > 0) {
+  const connectablePlatforms: ConnectablePlatformOption[] = platformSnapshots
+    .filter((snapshot) => snapshot.availability === "supported_available" && snapshot.connectPath)
+    .map((snapshot) => {
+      const hasConnected = accounts.some(
+        (a) =>
+          a.platform === snapshot.platform &&
+          a.status === "ACTIVE" &&
+          Boolean(a.lastVerifiedAt),
+      );
       return {
-        label: `Connected (${connectedCount})`,
-        variant: "success",
+        platform: snapshot.platform,
+        label: snapshot.label,
+        connectHref:
+          hasConnected && snapshot.reconnectPath ? snapshot.reconnectPath : snapshot.connectPath!,
+        isConnected: hasConnected,
       };
-    }
-    if (!configured) return { label: "Not configured", variant: "muted" };
-    return { label: "Not connected", variant: "muted" };
-  };
+    });
 
-  const facebookStatus = platformStatus(
-    connectedFacebookCount,
-    facebookNeedsAttention,
-    facebookConfigured,
-  );
-  const instagramStatus = platformStatus(
-    connectedInstagramCount,
-    instagramNeedsAttention,
-    instagramConfigured,
-  );
+  const cards: SocialAccountCardData[] = accounts.map((account) => {
+    const integration = getPlatformIntegration(account.platform);
+    const snapshot = snapshotMap.get(account.platform);
+    const isConfigured = snapshot?.isConfigured ?? false;
+    const authEval = integration.evaluatePublishAuth({
+      status: account.status,
+      lastVerifiedAt: account.lastVerifiedAt,
+      scopes: account.scopes,
+      pageTasks: account.pageTasks,
+    });
 
-  const noneConfigured = !facebookConfigured && !instagramConfigured;
+    return {
+      id: account.id,
+      platform: account.platform,
+      displayName: account.displayName,
+      handle: account.handle,
+      accountType: account.accountType,
+      avatarUrl: account.avatarUrl,
+      status: account.status,
+      lastVerifiedAtLabel: formatDateTimeUtc(account.lastVerifiedAt),
+      tokenExpiresAtLabel: formatShortDate(account.tokenExpiresAt),
+      lastError: account.lastError,
+      canVerify: integration.capabilities.verifyImplemented && isConfigured,
+      reconnectHref: isConfigured ? integration.connection.reconnectPath : null,
+      publishCapabilityState: authEval.state,
+      publishCapabilityLabel: authEval.label,
+      publishUpgradeHref: isConfigured && authEval.canUpgrade ? authEval.upgradePath : null,
+    };
+  });
+
+  const noImplementedConfigured = !platformSnapshots.some(
+    (snapshot) => snapshot.availability === "supported_available",
+  );
 
   return (
     <>
@@ -218,15 +212,10 @@ export async function AccountsView({
 
       <PageHeader
         title="Channels"
-        description="See which platforms are connected, check connection health, and manage accounts."
+        description="See which platforms are available, check connection health, and manage accounts."
         actions={
           canManage ? (
-            <ConnectChannelMenu
-              facebookConfigured={facebookConfigured}
-              instagramConfigured={instagramConfigured}
-              hasFacebook={connectedFacebookCount > 0}
-              hasInstagram={connectedInstagramCount > 0}
-            />
+            <ConnectChannelMenu availablePlatforms={connectablePlatforms} />
           ) : (
             <Badge variant="muted" className="gap-1.5 py-1 text-xs capitalize">
               <Shield className="size-3.5" aria-hidden />
@@ -252,7 +241,7 @@ export async function AccountsView({
         </div>
       ) : null}
 
-      {noneConfigured ? (
+      {noImplementedConfigured ? (
         <div
           role="status"
           className="mb-6 flex items-start gap-2.5 rounded-2xl border border-warning/25 bg-warning/[0.08] px-4 py-3.5 text-sm text-foreground"
@@ -262,41 +251,71 @@ export async function AccountsView({
         </div>
       ) : null}
 
-      {/* Platform status overview */}
-      <section aria-label="Supported platforms" className="mb-6 grid gap-4 sm:grid-cols-2">
-        <div className="sf-card-surface flex items-start justify-between gap-4 rounded-2xl border border-border bg-card p-4">
-          <div className="flex min-w-0 items-start gap-3">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground ring-1 ring-inset ring-primary/15 dark:text-[#5EBE97] dark:ring-[#5EBE97]/25">
-              <PlatformIcon platform="FACEBOOK" className="size-5" />
-            </span>
-            <div className="min-w-0 space-y-1">
-              <h2 className="text-sm font-semibold text-foreground">Facebook Pages</h2>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                Supports live publishing once publishing permission is enabled.
-              </p>
-            </div>
-          </div>
-          <Badge variant={facebookStatus.variant} className="shrink-0">
-            {facebookStatus.label}
-          </Badge>
-        </div>
+      {/* Platform capability overview (derived from platform registry) */}
+      <section aria-label="Supported platforms" className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {platformSnapshots.map((snapshot) => {
+          const connectedAccounts = accounts.filter(
+            (a) =>
+              a.platform === snapshot.platform &&
+              a.status === "ACTIVE" &&
+              Boolean(a.lastVerifiedAt),
+          );
+          const needsAttention = accounts.some(
+            (a) => a.platform === snapshot.platform && a.status === "REAUTH_REQUIRED",
+          );
+          const readyToPublish = connectedAccounts.some(
+            (a) =>
+              getPlatformIntegration(a.platform).evaluatePublishAuth({
+                status: a.status,
+                lastVerifiedAt: a.lastVerifiedAt,
+                scopes: a.scopes,
+                pageTasks: a.pageTasks,
+              }).state === "ready_for_publishing",
+          );
 
-        <div className="sf-card-surface flex items-start justify-between gap-4 rounded-2xl border border-border bg-card p-4">
-          <div className="flex min-w-0 items-start gap-3">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground ring-1 ring-inset ring-primary/15 dark:text-[#5EBE97] dark:ring-[#5EBE97]/25">
-              <PlatformIcon platform="INSTAGRAM" className="size-5" />
-            </span>
-            <div className="min-w-0 space-y-1">
-              <h2 className="text-sm font-semibold text-foreground">Instagram</h2>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                Account connection only — live publishing is not enabled yet.
-              </p>
+          let badgeLabel = "Planned";
+          let badgeVariant: "success" | "warning" | "outline" | "muted" = "muted";
+
+          if (needsAttention) {
+            badgeLabel = "Needs attention";
+            badgeVariant = "warning";
+          } else if (connectedAccounts.length > 0) {
+            badgeLabel = readyToPublish
+              ? `Ready (${connectedAccounts.length})`
+              : `Connected (${connectedAccounts.length})`;
+            badgeVariant = readyToPublish ? "success" : "warning";
+          } else if (snapshot.availability === "supported_available") {
+            badgeLabel = "Available";
+            badgeVariant = "outline";
+          } else if (snapshot.connectImplemented && !snapshot.isConfigured) {
+            badgeLabel = "Unavailable";
+            badgeVariant = "muted";
+          }
+
+          return (
+            <div
+              key={snapshot.platform}
+              className="sf-card-surface flex items-start justify-between gap-3 rounded-2xl border border-border bg-card p-4"
+            >
+              <div className="flex min-w-0 items-start gap-3">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground ring-1 ring-inset ring-primary/15 dark:text-[#5EBE97] dark:ring-[#5EBE97]/25">
+                  <PlatformIcon platform={snapshot.platform} className="size-5" />
+                </span>
+                <div className="min-w-0 space-y-1">
+                  <h2 className="text-sm font-semibold text-foreground">{snapshot.label}</h2>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {snapshot.connectImplemented && !snapshot.isConfigured
+                      ? "Not configured on this server yet."
+                      : snapshot.capabilitySummary}
+                  </p>
+                </div>
+              </div>
+              <Badge variant={badgeVariant} className="shrink-0">
+                {badgeLabel}
+              </Badge>
             </div>
-          </div>
-          <Badge variant={instagramStatus.variant} className="shrink-0">
-            {instagramStatus.label}
-          </Badge>
-        </div>
+          );
+        })}
       </section>
 
       {cards.length === 0 ? (
@@ -305,7 +324,7 @@ export async function AccountsView({
           title="No connected accounts yet"
           description={
             canManage
-              ? "Connect a Facebook Page or Instagram Professional account using the button above."
+              ? "Connect an available social channel using the button above."
               : "No social accounts have been connected yet. Ask a business Owner or Admin to connect one."
           }
         />
@@ -319,13 +338,6 @@ export async function AccountsView({
               key={account.id}
               account={account}
               canManage={canManage}
-              providerConfigured={
-                account.platform === "FACEBOOK"
-                  ? facebookConfigured
-                  : account.platform === "INSTAGRAM"
-                    ? instagramConfigured
-                    : false
-              }
             />
           ))}
         </section>

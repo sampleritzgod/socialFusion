@@ -19,6 +19,7 @@ import {
 import {
   formatAccountHandle,
   PLATFORM_META,
+  type AccountPublishCapabilityState,
   type SupportedPlatform,
 } from "@/config/platforms";
 import { cn } from "@/lib/utils";
@@ -33,33 +34,22 @@ export type SocialAccountCardData = {
   avatarUrl: string | null;
   accountType: string | null;
   status: "ACTIVE" | "REAUTH_REQUIRED" | "REVOKED" | "DISABLED";
-  scopes: string[];
-  pageTasks: string[];
   lastVerifiedAtLabel: string | null;
   tokenExpiresAtLabel: string | null;
   lastError: string | null;
+  canVerify: boolean;
+  reconnectHref: string | null;
+  publishCapabilityState: AccountPublishCapabilityState;
+  publishCapabilityLabel: string;
+  publishUpgradeHref: string | null;
 };
-
-function formatAccountType(platform: SupportedPlatform, accountType: string | null): string {
-  if (platform === "FACEBOOK") {
-    return accountType && accountType !== "PAGE" ? `${accountType} Page` : "Facebook Page";
-  }
-  if (platform === "INSTAGRAM") {
-    if (accountType === "BUSINESS") return "Instagram Business";
-    if (accountType === "CREATOR") return "Instagram Creator";
-    return "Instagram Professional";
-  }
-  return accountType ?? PLATFORM_META[platform].label;
-}
 
 export function AccountCard({
   account,
   canManage,
-  providerConfigured,
 }: {
   account: SocialAccountCardData;
   canManage: boolean;
-  providerConfigured: boolean;
 }) {
   const router = useRouter();
   const [disconnectOpen, setDisconnectOpen] = useState(false);
@@ -73,16 +63,6 @@ export function AccountCard({
   const isConnected = account.status === "ACTIVE" && Boolean(account.lastVerifiedAtLabel);
   const needsReauth = account.status === "REAUTH_REQUIRED";
   const isDisconnected = account.status === "REVOKED" || account.status === "DISABLED";
-  const isFacebookPublishReady =
-    account.platform === "FACEBOOK" &&
-    account.scopes.includes("pages_manage_posts") &&
-    account.pageTasks.includes("CREATE_CONTENT");
-  const reconnectHref =
-    account.platform === "FACEBOOK"
-      ? "/api/integrations/facebook/start?intent=reconnect"
-      : account.platform === "INSTAGRAM"
-        ? "/api/integrations/instagram/start?intent=reconnect"
-        : null;
 
   function handleVerify() {
     setActionError(null);
@@ -149,7 +129,7 @@ export function AccountCard({
               {account.displayName}
             </h3>
             <p className="truncate text-xs text-muted-foreground">
-              {formattedHandle ? formattedHandle : formatAccountType(account.platform, account.accountType)}
+              {formattedHandle ? formattedHandle : meta.label}
             </p>
           </div>
         </div>
@@ -166,16 +146,14 @@ export function AccountCard({
             <Badge variant="muted">Disconnected</Badge>
           )}
 
-          {isConnected && account.platform === "FACEBOOK" ? (
-            isFacebookPublishReady ? (
-              <Badge variant="outline">Publishing enabled</Badge>
+          {isConnected ? (
+            account.publishCapabilityState === "ready_for_publishing" ? (
+              <Badge variant="outline">Ready to publish</Badge>
+            ) : account.publishCapabilityState === "connected_not_authorized_for_publishing" ? (
+              <Badge variant="warning">{account.publishCapabilityLabel}</Badge>
             ) : (
-              <Badge variant="warning">Read-only</Badge>
+              <Badge variant="muted">Publishing unavailable</Badge>
             )
-          ) : null}
-
-          {isConnected && account.platform === "INSTAGRAM" ? (
-            <Badge variant="muted">Read-only</Badge>
           ) : null}
         </div>
 
@@ -217,18 +195,13 @@ export function AccountCard({
 
         {canManage ? (
           <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-            {isConnected &&
-            account.platform === "FACEBOOK" &&
-            !isFacebookPublishReady &&
-            providerConfigured ? (
+            {isConnected && account.publishUpgradeHref ? (
               <Button asChild variant="secondary" size="sm">
-                <a href="/api/integrations/facebook/start?intent=publish_upgrade">
-                  Enable publishing
-                </a>
+                <a href={account.publishUpgradeHref}>Enable publishing</a>
               </Button>
             ) : null}
 
-            {isConnected ? (
+            {isConnected && account.canVerify ? (
               <Button
                 type="button"
                 variant="outline"
@@ -241,9 +214,9 @@ export function AccountCard({
               </Button>
             ) : null}
 
-            {(needsReauth || isDisconnected) && reconnectHref && providerConfigured ? (
+            {(needsReauth || isDisconnected) && account.reconnectHref ? (
               <Button asChild variant="secondary" size="sm">
-                <a href={reconnectHref}>
+                <a href={account.reconnectHref}>
                   <RefreshCw className="size-3.5" aria-hidden />
                   Reconnect
                 </a>

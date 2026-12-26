@@ -20,16 +20,20 @@ import {
   type TenantContext,
 } from "@/lib/tenant";
 import type { PostItemDTO } from "@/schemas/post";
-import { hasFacebookPublishCapability } from "@/services/integrations/facebook-oauth";
 import { resolveProviderForPublicId } from "@/services/media/storage";
+import { getPlatformIntegration } from "@/services/platforms/registry";
+import {
+  PlatformPublishProviderError,
+  PlatformPublishValidationError,
+  PlatformUnsupportedOperationError,
+  type PlatformMediaReader,
+  type PlatformPublishMediaRef,
+} from "@/services/platforms/types";
 import { POST_SELECT, serializePostItem } from "@/services/posts/post-service";
 import { buildTokenAad } from "@/services/social-accounts/social-account-service";
 import {
   FacebookPublishProviderError,
   FacebookPublishValidationError,
-  publishToFacebookPage,
-  validateFacebookPublishPayload,
-  type ValidatedFacebookPublishPayload,
 } from "./facebook-publisher";
 
 const TX_OPTIONS = { maxWait: 10000, timeout: 15000 };
@@ -105,24 +109,12 @@ type ClaimedTarget = {
   platformAccountId: string;
   displayName: string;
   accessTokenEnc: string | null;
-  payload: ValidatedFacebookPublishPayload | null;
+  payload: unknown;
 };
 
-type MediaRef = {
-  id: string;
-  organizationId: string;
-  publicId: string;
-  url: string;
-  name: string;
-  type: "IMAGE" | "VIDEO";
-  mimeType: string;
-};
+type MediaRef = PlatformPublishMediaRef;
 
-export type PublishMediaReader = (media: {
-  publicId: string;
-  organizationId: string;
-  url: string;
-}) => Promise<{ buffer: Buffer }>;
+export type PublishMediaReader = PlatformMediaReader;
 
 async function defaultReadMedia(media: {
   publicId: string;
@@ -237,7 +229,7 @@ export async function publishApprovedPost(
 
       if (post.targets.length === 0) {
         throw new PublishPreconditionError(
-          "Select at least one connected Facebook Page before publishing.",
+          "Select at least one connected channel before publishing.",
         );
       }
 
@@ -264,19 +256,21 @@ export async function publishApprovedPost(
         }
       }
 
-      const facebookTargets = targetsToPublish.filter(
-        (t) => t.socialAccount.platform === "FACEBOOK",
+      const publishCapableTargets = targetsToPublish.filter(
+        (t) => getPlatformIntegration(t.socialAccount.platform).capabilities.publishImplemented,
       );
-      if (facebookTargets.length === 0) {
+      if (publishCapableTargets.length === 0) {
         throw new PublishCapabilityError(
-          "Stage F1 live publishing currently supports connected Facebook Pages only.",
+          "Live publishing is not yet available for the selected platform(s).",
         );
       }
 
-      // Validate Facebook permissions, Page capabilities, and payload before claiming.
-      const validatedPayloads = new Map<string, ValidatedFacebookPublishPayload>();
-      for (const target of facebookTargets) {
+      // Validate platform permissions, account health, and payload before claiming.
+      const validatedPayloads = new Map<string, unknown>();
+      for (const target of publishCapableTargets) {
         const account = target.socialAccount;
+        const integration = getPlatformIntegration(account.platform);
+
         if (
           account.mode !== ConnectionMode.LIVE ||
           account.status !== SocialAccountStatus.ACTIVE ||
@@ -284,27 +278,24 @@ export async function publishApprovedPost(
           !account.accessTokenEnc
         ) {
           throw new PublishCapabilityError(
-            `${account.displayName} is not actively connected. Reconnect it in Social Accounts before publishing.`,
+            `${account.displayName} is not actively connected. Reconnect it in Channels before publishing.`,
           );
         }
 
-        const cap = hasFacebookPublishCapability({
+        const authEval = integration.evaluatePublishAuth({
+          status: account.status,
+          lastVerifiedAt: account.lastVerifiedAt,
           scopes: account.scopes,
           pageTasks: account.pageTasks,
         });
-        if (cap.missingScope) {
+        if (!authEval.ready) {
           throw new PublishCapabilityError(
-            `${account.displayName} is missing Facebook publishing permission (pages_manage_posts). Enable publishing in Social Accounts.`,
-          );
-        }
-        if (cap.missingTask) {
-          throw new PublishCapabilityError(
-            `Your Facebook account lacks the CREATE_CONTENT capability on ${account.displayName}.`,
+            authEval.reason ?? `${account.displayName} is not authorized for publishing.`,
           );
         }
 
         const effectiveCaption = getEffectiveTargetCaption(post.content, target.contentOverride);
-        const payload = validateFacebookPublishPayload({
+        const payload = integration.validatePublishPayload({
           effectiveCaption,
           media: post.media,
         });
@@ -388,12 +379,13 @@ export async function publishApprovedPost(
 
   // Phase 2: External provider execution (outside DB transaction).
   for (const target of claimedTargets) {
-    if (target.platform !== "FACEBOOK" || !target.payload) {
+    const integration = getPlatformIntegration(target.platform);
+    if (!integration.capabilities.publishImplemented || target.payload === null) {
       await recordTargetFailure(db, ctx, target, {
         status: PublishAttemptStatus.FAILED,
         retryClass: PublishRetryClass.PERMANENT,
         providerErrorCode: "UNSUPPORTED_PLATFORM",
-        errorMessage: "Live publishing is not yet supported for this platform in Stage F1.",
+        errorMessage: "Live publishing is not yet available for this platform.",
       });
       continue;
     }
@@ -403,17 +395,17 @@ export async function publishApprovedPost(
         status: PublishAttemptStatus.FAILED,
         retryClass: PublishRetryClass.AUTH_REQUIRED,
         providerErrorCode: "MISSING_TOKEN",
-        errorMessage: "Facebook authorization token is missing. Reconnect this Page in Social Accounts.",
+        errorMessage: "Authorization token is missing. Reconnect this account in Channels.",
         markAccountReauth: true,
       });
       continue;
     }
 
-    let pageAccessToken: string;
+    let accessToken: string;
     try {
-      pageAccessToken = decryptToken(
+      accessToken = decryptToken(
         target.accessTokenEnc,
-        buildTokenAad(ctx.organizationId, "FACEBOOK"),
+        buildTokenAad(ctx.organizationId, target.platform),
       );
     } catch {
       await recordTargetFailure(db, ctx, target, {
@@ -421,60 +413,22 @@ export async function publishApprovedPost(
         retryClass: PublishRetryClass.AUTH_REQUIRED,
         providerErrorCode: "DECRYPTION_FAILED",
         errorMessage:
-          "Stored Facebook credentials could not be decrypted. Reconnect this Page in Social Accounts.",
+          "Stored credentials could not be decrypted. Reconnect this account in Channels.",
         markAccountReauth: true,
       });
       continue;
     }
 
-    let imagePayload: { buffer: Buffer; mimeType: string; filename: string } | undefined;
-    if (target.payload.kind === "photo" && target.payload.photoMediaId) {
-      const mediaItem = postMedia.find((m) => m.id === target.payload?.photoMediaId);
-      if (!mediaItem) {
-        await recordTargetFailure(db, ctx, target, {
-          status: PublishAttemptStatus.FAILED,
-          retryClass: PublishRetryClass.PERMANENT,
-          providerErrorCode: "MEDIA_NOT_FOUND",
-          errorMessage: "Attached image could not be found in this workspace.",
-        });
-        continue;
-      }
-      try {
-        const readResult = await readMedia({
-          publicId: mediaItem.publicId,
-          organizationId: ctx.organizationId,
-          url: mediaItem.url,
-        });
-        imagePayload = {
-          buffer: readResult.buffer,
-          mimeType: mediaItem.mimeType,
-          filename: mediaItem.name,
-        };
-      } catch {
-        await recordTargetFailure(db, ctx, target, {
-          status: PublishAttemptStatus.FAILED,
-          retryClass: PublishRetryClass.TRANSIENT,
-          providerErrorCode: "MEDIA_READ_FAILED",
-          errorMessage: "Could not read attached media from workspace storage.",
-        });
-        continue;
-      }
-    }
-
     try {
-      const result = await publishToFacebookPage(
-        {
-          pageId: target.platformAccountId,
-          pageAccessToken,
-          payload: {
-            kind: target.payload.kind,
-            message: target.payload.message,
-            link: target.payload.link,
-            image: imagePayload,
-          },
-        },
+      const result = await integration.publish({
+        organizationId: ctx.organizationId,
+        platformAccountId: target.platformAccountId,
+        accessToken,
+        validatedPayload: target.payload,
+        media: postMedia,
+        readMedia,
         fetchImpl,
-      );
+      });
 
       const publishedAt = new Date();
       await db.$transaction(async (tx) => {
@@ -503,7 +457,20 @@ export async function publishApprovedPost(
         });
       }, TX_OPTIONS);
     } catch (err) {
-      if (err instanceof FacebookPublishValidationError) {
+      if (err instanceof PlatformUnsupportedOperationError) {
+        await recordTargetFailure(db, ctx, target, {
+          status: PublishAttemptStatus.FAILED,
+          retryClass: PublishRetryClass.PERMANENT,
+          providerErrorCode: "UNSUPPORTED_PLATFORM",
+          errorMessage: err.message,
+        });
+        continue;
+      }
+
+      if (
+        err instanceof FacebookPublishValidationError ||
+        err instanceof PlatformPublishValidationError
+      ) {
         await recordTargetFailure(db, ctx, target, {
           status: PublishAttemptStatus.FAILED,
           retryClass: PublishRetryClass.PERMANENT,
@@ -513,7 +480,10 @@ export async function publishApprovedPost(
         continue;
       }
 
-      if (err instanceof FacebookPublishProviderError) {
+      if (
+        err instanceof FacebookPublishProviderError ||
+        err instanceof PlatformPublishProviderError
+      ) {
         await recordTargetFailure(db, ctx, target, {
           status: err.isUncertain ? PublishAttemptStatus.UNCERTAIN : PublishAttemptStatus.FAILED,
           retryClass: err.retryClass,
@@ -529,7 +499,7 @@ export async function publishApprovedPost(
         retryClass: PublishRetryClass.UNCERTAIN,
         providerErrorCode: "UNKNOWN",
         errorMessage:
-          "An unexpected error occurred while publishing to Facebook. Verify on Facebook before retrying.",
+          "An unexpected error occurred while publishing. Verify on the platform before retrying.",
       });
     }
   }

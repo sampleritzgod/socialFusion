@@ -2,6 +2,36 @@ export const SUPPORTED_PLATFORMS = ["INSTAGRAM", "FACEBOOK", "LINKEDIN", "YOUTUB
 
 export type SupportedPlatform = (typeof SUPPORTED_PLATFORMS)[number];
 
+/** Consistent UI order for platform lists (confirmed integrations first, then planned). */
+export const PLATFORM_DISPLAY_ORDER: readonly SupportedPlatform[] = [
+  "FACEBOOK",
+  "INSTAGRAM",
+  "LINKEDIN",
+  "YOUTUBE",
+  "X",
+] as const;
+
+/** Platform-level availability state (whether OAuth connection is implemented & configured). */
+export type PlatformAvailabilityState = "supported_available" | "planned_unavailable";
+
+/** Account-level publishing authorization state for connected channels. */
+export type AccountPublishCapabilityState =
+  | "ready_for_publishing"
+  | "connected_not_authorized_for_publishing"
+  | "planned_unavailable";
+
+export type PlatformCapabilities = {
+  platform: SupportedPlatform;
+  connectImplemented: boolean;
+  verifyImplemented: boolean;
+  publishImplemented: boolean;
+  analyticsImplemented: boolean;
+  connectPath: string | null;
+  reconnectPath: string | null;
+  publishUpgradePath: string | null;
+  capabilitySummary: string;
+};
+
 export type PlatformMetadata = {
   label: string;
   shortLabel: string;
@@ -47,6 +77,78 @@ export const PLATFORM_META: Record<SupportedPlatform, PlatformMetadata> = {
     demoDescription: "Simulated X account (no X OAuth)",
   },
 };
+
+export const PLATFORM_CAPABILITIES: Record<SupportedPlatform, PlatformCapabilities> = {
+  FACEBOOK: {
+    platform: "FACEBOOK",
+    connectImplemented: true,
+    verifyImplemented: true,
+    publishImplemented: true,
+    analyticsImplemented: false,
+    connectPath: "/api/integrations/facebook/start",
+    reconnectPath: "/api/integrations/facebook/start?intent=reconnect",
+    publishUpgradePath: "/api/integrations/facebook/start?intent=publish_upgrade",
+    capabilitySummary: "Supports live publishing once publishing permission is enabled.",
+  },
+  INSTAGRAM: {
+    platform: "INSTAGRAM",
+    connectImplemented: true,
+    verifyImplemented: true,
+    publishImplemented: false,
+    analyticsImplemented: false,
+    connectPath: "/api/integrations/instagram/start",
+    reconnectPath: "/api/integrations/instagram/start?intent=reconnect",
+    publishUpgradePath: null,
+    capabilitySummary: "Account connection only — live publishing is not enabled yet.",
+  },
+  LINKEDIN: {
+    platform: "LINKEDIN",
+    connectImplemented: false,
+    verifyImplemented: false,
+    publishImplemented: false,
+    analyticsImplemented: false,
+    connectPath: null,
+    reconnectPath: null,
+    publishUpgradePath: null,
+    capabilitySummary: "Planned integration — not available yet.",
+  },
+  YOUTUBE: {
+    platform: "YOUTUBE",
+    connectImplemented: false,
+    verifyImplemented: false,
+    publishImplemented: false,
+    analyticsImplemented: false,
+    connectPath: null,
+    reconnectPath: null,
+    publishUpgradePath: null,
+    capabilitySummary: "Planned integration — not available yet.",
+  },
+  X: {
+    platform: "X",
+    connectImplemented: false,
+    verifyImplemented: false,
+    publishImplemented: false,
+    analyticsImplemented: false,
+    connectPath: null,
+    reconnectPath: null,
+    publishUpgradePath: null,
+    capabilitySummary: "Planned integration — not available yet.",
+  },
+};
+
+export function getPlatformCapabilities(platform: SupportedPlatform): PlatformCapabilities {
+  return PLATFORM_CAPABILITIES[platform];
+}
+
+export function getPlatformAvailabilityState(
+  platform: SupportedPlatform,
+  serverConfigured: boolean,
+): PlatformAvailabilityState {
+  const capabilities = getPlatformCapabilities(platform);
+  return capabilities.connectImplemented && serverConfigured
+    ? "supported_available"
+    : "planned_unavailable";
+}
 
 export function formatAccountHandle(platform: SupportedPlatform, handle: string | null): string | null {
   if (!handle) return null;
