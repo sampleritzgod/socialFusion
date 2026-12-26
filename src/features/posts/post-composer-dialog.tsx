@@ -593,6 +593,21 @@ export function PostComposerDialog({
                                   {handle ?? PLATFORM_META[account.platform].shortLabel}
                                 </p>
                                 <AccountConnectionBadge status={account.status} />
+                                {account.publishCapabilityLabel ? (
+                                  <Badge
+                                    variant={
+                                      account.publishCapabilityState === "ready_for_publishing"
+                                        ? "outline"
+                                        : account.publishCapabilityState ===
+                                            "connected_not_authorized_for_publishing"
+                                          ? "warning"
+                                          : "muted"
+                                    }
+                                    className="text-[10px]"
+                                  >
+                                    {account.publishCapabilityLabel}
+                                  </Badge>
+                                ) : null}
                               </div>
                             </div>
                             <span

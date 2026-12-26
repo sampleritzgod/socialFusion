@@ -175,7 +175,6 @@ export async function publishApprovedPost(
                 status: true,
                 publishAttempts: {
                   orderBy: { attemptNumber: "desc" },
-                  take: 5,
                   select: {
                     id: true,
                     attemptNumber: true,
@@ -314,9 +313,15 @@ export async function publishApprovedPost(
         throw new PublishConflictError("Another publish request is already in progress.");
       }
 
+      const targetsToClaim = targetsToPublish.filter(
+        (t) =>
+          getPlatformIntegration(t.socialAccount.platform).capabilities.publishImplemented ||
+          t.status === PostTargetStatus.QUEUED,
+      );
+
       // Atomic per-target claims + PublishAttempt rows.
       const claimed: ClaimedTarget[] = [];
-      for (const target of targetsToPublish) {
+      for (const target of targetsToClaim) {
         const updatedTarget = await tx.postTarget.updateMany({
           where: scopeByOrg(ctx, {
             id: target.id,

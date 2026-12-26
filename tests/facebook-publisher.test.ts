@@ -184,5 +184,45 @@ describe("Facebook Graph API publishing requests & error classification", () => 
       retryClass: "UNCERTAIN",
       isUncertain: true,
     });
+
+    const rateLimitFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { code: 613, message: "Rate limit exceeded" } }), {
+        status: 429,
+      }),
+    );
+    await expect(
+      publishToFacebookPage(
+        {
+          pageId: "123",
+          pageAccessToken: "page-secret-token",
+          payload: { kind: "text", message: "Hi", link: null },
+        },
+        rateLimitFetch,
+      ),
+    ).rejects.toMatchObject({
+      name: FacebookPublishProviderError.name,
+      retryClass: "RATE_LIMITED",
+      isUncertain: false,
+      providerErrorCode: "613",
+    });
+
+    const leakedCheck = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ error: { code: 4, message: "Calls exceeded for page-secret-token" } }),
+        { status: 429 },
+      ),
+    );
+    await publishToFacebookPage(
+      {
+        pageId: "123",
+        pageAccessToken: "page-secret-token",
+        payload: { kind: "text", message: "Hi", link: null },
+      },
+      leakedCheck,
+    ).catch((err: unknown) => {
+      expect(err).toBeInstanceOf(FacebookPublishProviderError);
+      expect((err as Error).message).not.toContain("page-secret-token");
+      expect((err as FacebookPublishProviderError).retryClass).toBe("RATE_LIMITED");
+    });
   });
 });

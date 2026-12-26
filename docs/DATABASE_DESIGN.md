@@ -1,20 +1,29 @@
 # SocialFusion — Database Design
 
-**Status:** Aligned v0.4 (23 Dec 2026) · **Database:** PostgreSQL 16 · **ORM:** Prisma 7.10.1 (`@prisma/adapter-pg`).  
-**Source of truth:** [prisma/schema.prisma](../prisma/schema.prisma) and committed migrations [20261207000000_init](../prisma/migrations/20261207000000_init/migration.sql), [20261221000000_enforce_media_post_same_org](../prisma/migrations/20261221000000_enforce_media_post_same_org/migration.sql), and [20261223000000_add_auth_accounts_oauth_state_and_account_metadata](../prisma/migrations/20261223000000_add_auth_accounts_oauth_state_and_account_metadata/migration.sql) (all applied and verified on local PostgreSQL 16 `socialfusion` and `socialfusion_test`).
+**Status:** Aligned v0.5 (26 Dec 2026) · **Database:** PostgreSQL 16 (Neon dev DB / Docker local test DB) · **ORM:** Prisma 7.10.1 (`@prisma/adapter-pg`).  
+**Source of truth:** [prisma/schema.prisma](../prisma/schema.prisma) and 5 committed migrations:
+1. [20261207000000_init](../prisma/migrations/20261207000000_init/migration.sql)
+2. [20261221000000_enforce_media_post_same_org](../prisma/migrations/20261221000000_enforce_media_post_same_org/migration.sql)
+3. [20261223000000_add_auth_accounts_oauth_state_and_account_metadata](../prisma/migrations/20261223000000_add_auth_accounts_oauth_state_and_account_metadata/migration.sql)
+4. [20261223010000_add_post_planned_for](../prisma/migrations/20261223010000_add_post_planned_for/migration.sql)
+5. [20261224010000_stage_f1_facebook_publishing](../prisma/migrations/20261224010000_stage_f1_facebook_publishing/migration.sql)
 
-This document explicitly separates **currently implemented models** from **planned future additions**.
+All 5 migrations are confirmed applied and up to date on the configured Neon dev database (`neondb`, verified via `npx prisma migrate status`).
 
-## 1. Current Implemented Schema (`prisma/schema.prisma` on `main`)
+## 1. Current Implemented Schema (`prisma/schema.prisma`)
 
-### Entity Relationship Diagram (Implemented Models Only)
+### Entity Relationship Diagram (12 Implemented Models)
 ```mermaid
 erDiagram
   User ||--o{ OrganizationMember : joins
+  User ||--o{ AuthAccount : links
+  User ||--o{ OAuthState : initiates
   Organization ||--o{ OrganizationMember : contains
+  Organization ||--o{ OAuthState : scopes
   Organization ||--o{ SocialAccount : owns
   Organization ||--o{ Post : owns
   Organization ||--o{ PostTarget : owns
+  Organization ||--o{ PublishAttempt : owns
   Organization ||--o{ Media : owns
   Organization ||--o{ Approval : owns
   Organization ||--o{ AnalyticsSnapshot : owns
@@ -22,17 +31,19 @@ erDiagram
   User ||--o{ Media : uploads
   User ||--o{ SocialAccount : connects
   User ||--o{ Approval : "requests / reviews"
-  Post ||--o{ PostTarget : "targets"
+  Post ||--o{ PostTarget : targets
   SocialAccount ||--o{ PostTarget : receives
+  Post ||--o{ PublishAttempt : tracks
+  PostTarget ||--o{ PublishAttempt : records
   Post ||--o{ Approval : reviewed
   Post }o--o{ Media : "_MediaToPost"
   SocialAccount ||--o{ AnalyticsSnapshot : measures
 ```
 
-### Enums (8 Implemented)
+### Enums (10 Implemented)
 | Enum | Values |
 |---|---|
-| `OrgRole` | `OWNER`, `ADMIN`, `EDITOR`, `VIEWER` (`Approver` is the `post:approve` capability on `OWNER`/`ADMIN`, not an enum value) |
+| `OrgRole` | `OWNER`, `ADMIN`, `EDITOR`, `VIEWER` (`Approver` is the `post:approve` capability on `OWNER`/`ADMIN`) |
 | `Platform` | `YOUTUBE`, `INSTAGRAM`, `FACEBOOK`, `LINKEDIN`, `X` |
 | `ConnectionMode` | `LIVE`, `DEMO` |
 | `SocialAccountStatus` | `ACTIVE`, `REAUTH_REQUIRED`, `REVOKED`, `DISABLED` |
@@ -40,69 +51,50 @@ erDiagram
 | `PostTargetStatus` | `QUEUED`, `PUBLISHING`, `PUBLISHED`, `DEMO_PUBLISHED`, `FAILED`, `CANCELLED` |
 | `MediaType` | `IMAGE`, `VIDEO` |
 | `ApprovalDecision` | `PENDING`, `APPROVED`, `REJECTED` |
+| `PublishAttemptStatus` | `CLAIMED`, `SUCCEEDED`, `FAILED`, `UNCERTAIN` |
+| `PublishRetryClass` | `NONE`, `TRANSIENT`, `RATE_LIMITED`, `AUTH_REQUIRED`, `PERMANENT`, `UNCERTAIN` |
 
-### Models (9 Implemented + Implicit Join Table)
+### Models (12 Implemented + Implicit Join Table `_MediaToPost`)
 IDs use `cuid()` strings (`TEXT`). Timestamps use `TIMESTAMP(3)` (UTC).
 
-1. **`User`** — `id`, `email` (`String @unique`, trimmed & lowercased in Zod/service — **not** `citext`), `name?`, `image?`, `passwordHash?` (**`bcryptjs` cost 12**, not `argon2id`), `emailVerified?`, `createdAt`, `updatedAt`.
-2. **`Organization`** — `id`, `name`, `slug` (`@unique`), `createdAt`, `updatedAt`.
-3. **`OrganizationMember`** — `id`, `organizationId`, `userId`, `role` (`OrgRole`, default `EDITOR`), `createdAt`. Unique `(organizationId, userId)`; index `(userId)`.
-4. **`SocialAccount`** — `id`, `organizationId`, `platform` (`Platform`), `mode` (`ConnectionMode`, default `LIVE`), `platformAccountId`, `handle?`, `displayName`, `avatarUrl?`, `accountType?` (`"PAGE"` / category, `"BUSINESS"`, `"CREATOR"`), `status` (`SocialAccountStatus`, default `ACTIVE`), `scopes` (`String[]`), `connectedById?`, `accessTokenEnc?` (`String?`, AES-256-GCM envelope `v1:<iv>:<tag>:<ct>` bound to `organizationId:platform` AAD), `refreshTokenEnc?` (`String?`), `tokenExpiresAt?`, `encryptionKeyVersion?` (`Int?`), `lastVerifiedAt?` (`DateTime?`), `lastError?`, `createdAt`, `updatedAt`.
-   - Unique `(organizationId, platform, platformAccountId)` and `(organizationId, id)`; index `(organizationId, status)`.
-   - Encrypted token columns are never selected by default helpers or serialized to clients. Historical `DEMO` rows (if present) are preserved in PostgreSQL and excluded from `LIVE` connected account listings and counts.
-5. **`AuthAccount`** *(added in `20261223000000`)* — `id`, `userId`, `provider` (e.g., `"google"`), `providerAccountId`, `email?`, `createdAt`, `updatedAt`. Links verified external Auth.js login providers to persistent `User.id` rows without automatic email-based account linking. Unique `(provider, providerAccountId)` and `(userId, provider)`; index `(userId)`.
-6. **`OAuthState`** *(added in `20261223000000`)* — `id`, `stateHash` (`@unique`, SHA-256), `provider` (`Platform`), `organizationId`, `userId`, `intent` (`"connect"` / `"reconnect"` / `"fb_select"`), `codeVerifier?` (PKCE), `returnTo` (allowlisted `/accounts`), `pendingPayloadEnc?` (AES-256-GCM encrypted discovered Facebook Pages during explicit Page selection), `expiresAt`, `consumedAt?`, `createdAt`. Indexes `(organizationId, userId)` and `(expiresAt)`.
-5. **`Post`** — `id`, `organizationId`, `authorId`, `title?`, `content`, `status` (`PostStatus`, default `DRAFT`), `scheduledAt?` (UTC), `createdAt`, `updatedAt`.
-   - Unique `(organizationId, id)`; indexes `(organizationId, status, scheduledAt)` and `(organizationId, scheduledAt)`.
-6. **`PostTarget`** — `id`, `organizationId`, `postId`, `socialAccountId`, `contentOverride?`, `status` (`PostTargetStatus`, default `QUEUED`), `platformPostId?` (stays `null` for `DEMO_PUBLISHED`), `platformPostUrl?` (stays `null` for `DEMO_PUBLISHED`), `publishedAt?`, `errorMessage?`, `attemptCount` (`Int`, default `0`), `createdAt`, `updatedAt`.
+1. **`User`** — `id`, `email` (`@unique`, normalized lowercase), `name?`, `image?`, `passwordHash?` (`bcryptjs` cost 12), `emailVerified?`, `createdAt`, `updatedAt`.
+2. **`AuthAccount`** — `id`, `userId`, `provider`, `providerAccountId`, `email?`, `createdAt`, `updatedAt`. Unique `(provider, providerAccountId)` and `(userId, provider)`.
+3. **`OAuthState`** — `id`, `stateHash` (`@unique`, SHA-256), `provider`, `organizationId`, `userId`, `intent` (`connect`, `reconnect`, `publish_upgrade`, `fb_select`), `codeVerifier?` (PKCE), `returnTo`, `pendingPayloadEnc?` (AES-256-GCM), `expiresAt`, `consumedAt?`, `createdAt`.
+4. **`Organization`** — `id`, `name`, `slug` (`@unique`), `createdAt`, `updatedAt`.
+5. **`OrganizationMember`** — `id`, `organizationId`, `userId`, `role` (`OrgRole`, default `EDITOR`), `createdAt`. Unique `(organizationId, userId)`.
+6. **`SocialAccount`** — `id`, `organizationId`, `platform`, `mode` (`LIVE` | `DEMO`, default `LIVE`), `platformAccountId`, `handle?`, `displayName`, `avatarUrl?`, `accountType?`, `status`, `scopes` (`String[]`), `pageTasks` (`String[]`, default `[]`, added in Stage F1 for Meta Page `CREATE_CONTENT` checks), `connectedById?`, `accessTokenEnc?`, `refreshTokenEnc?`, `tokenExpiresAt?`, `encryptionKeyVersion?`, `lastVerifiedAt?`, `lastError?`, `createdAt`, `updatedAt`.
+   - Unique `(organizationId, platform, platformAccountId)` and `(organizationId, id)`.
+   - Encrypted token columns are never returned to clients. Historical `DEMO` rows are excluded from `LIVE` account views/counts.
+7. **`Post`** — `id`, `organizationId`, `authorId`, `title?`, `content`, `status` (`PostStatus`, default `DRAFT`), `plannedFor?` (editorial UTC planning date, added in `20261223010000`), `scheduledAt?` (UTC; reserved for future scheduler), `createdAt`, `updatedAt`.
+   - Unique `(organizationId, id)`; indexes `(organizationId, status, scheduledAt)`, `(organizationId, scheduledAt)`, `(organizationId, plannedFor)`.
+8. **`PostTarget`** — `id`, `organizationId`, `postId`, `socialAccountId`, `contentOverride?`, `status` (`PostTargetStatus`, default `QUEUED`), `platformPostId?`, `platformPostUrl?`, `publishedAt?`, `errorMessage?`, `attemptCount` (`Int`, default `0`), `createdAt`, `updatedAt`.
    - Composite FKs: `(organizationId, postId) → Post(organizationId, id)` (`ON DELETE CASCADE`) and `(organizationId, socialAccountId) → SocialAccount(organizationId, id)` (`ON DELETE RESTRICT`).
-   - Unique `(postId, socialAccountId)`; indexes `(organizationId, status)` and `(socialAccountId)`.
-7. **`Media`** — `id`, `organizationId`, `uploadedById?`, `publicId` (`@unique`), `url`, `type` (`MediaType`), `mimeType`, `bytes` (`Int`), `width?`, `height?`, `durationSec?`, `name`, `tags` (`String[]`), `createdAt`.
-   - Unique `(organizationId, id)` (`Media_organizationId_id_key`); index `(organizationId, createdAt)`.
-   - **Implicit join table `_MediaToPost`:** columns `A` (`Media.id`), `B` (`Post.id`). Guarded at the PostgreSQL level by trigger `enforce_media_post_same_org_trigger` (`BEFORE INSERT OR UPDATE`, raising `ERRCODE = '23514'` on cross-organization attachment).
-8. **`Approval`** — `id`, `organizationId`, `postId`, `requestedById`, `reviewerId?`, `decision` (`ApprovalDecision`, default `PENDING`), `comment?`, `decidedAt?`, `createdAt`.
-   - Composite FK: `(organizationId, postId) → Post(organizationId, id)` (`ON DELETE CASCADE`).
-   - Indexes `(organizationId, decision)` and `(postId)`.
-9. **`AnalyticsSnapshot`** — `id`, `organizationId`, `socialAccountId`, `date` (`@db.Date`, UTC), `followers?`, `impressions?`, `engagements?`, `clicks?`, `metrics` (`Json?`), `createdAt`.
-   - Composite FK: `(organizationId, socialAccountId) → SocialAccount(organizationId, id)` (`ON DELETE CASCADE`).
-   - Unique `(socialAccountId, date)`; index `(organizationId, date)`.
+   - Unique `(postId, socialAccountId)` and **`(organizationId, id)`** (added in Stage F1 for `PublishAttempt` composite FK).
+9. **`PublishAttempt`** *(added in `20261224010000_stage_f1_facebook_publishing`)* — `id`, `organizationId`, `postId`, `postTargetId`, `attemptNumber`, `idempotencyKey` (`@unique`), `status` (`PublishAttemptStatus`, default `CLAIMED`), `retryClass` (`PublishRetryClass`, default `NONE`), `providerErrorCode?`, `errorMessage?`, `platformPostId?`, `platformPostUrl?`, `responseMeta` (`Json?`), `startedAt`, `finishedAt?`.
+   - Organization-scoped FKs: `organizationId → Organization(id)`, `(organizationId, postId) → Post(organizationId, id)`, `(organizationId, postTargetId) → PostTarget(organizationId, id)` (`ON DELETE CASCADE`).
+   - Unique `(postTargetId, attemptNumber)` and `idempotencyKey`; indexes `(organizationId, postId)` and `(organizationId, postTargetId, startedAt)`.
+10. **`Media`** — `id`, `organizationId`, `uploadedById?`, `publicId` (`@unique`), `url`, `type` (`MediaType`), `mimeType`, `bytes`, `width?`, `height?`, `durationSec?`, `name`, `tags` (`String[]`), `createdAt`.
+    - Unique `(organizationId, id)`; implicit join table `_MediaToPost` guarded by PostgreSQL trigger `enforce_media_post_same_org_trigger` (`ERRCODE = '23514'`).
+11. **`Approval`** — `id`, `organizationId`, `postId`, `requestedById`, `reviewerId?`, `decision` (`ApprovalDecision`, default `PENDING`), `comment?`, `decidedAt?`, `createdAt`.
+    - Composite FK `(organizationId, postId) → Post(organizationId, id)` (`ON DELETE CASCADE`).
+12. **`AnalyticsSnapshot`** — `id`, `organizationId`, `socialAccountId`, `date` (`@db.Date`, UTC), `followers?`, `impressions?`, `engagements?`, `clicks?`, `metrics` (`Json?`), `createdAt`.
+    - Composite FK `(organizationId, socialAccountId) → SocialAccount(organizationId, id)` (`ON DELETE CASCADE`). No live ingestion pipeline yet.
 
-### Verified Database Objects (Steps 1 & 3 Evidence, 21 Dec 2026)
-- **Migrations applied (`_prisma_migrations`):** `20261207000000_init` and `20261221000000_enforce_media_post_same_org` (verified on both `socialfusion` and `socialfusion_test`).
-- **Tables (11):** 9 model tables + `_MediaToPost` + `_prisma_migrations`.
-- **Enums:** 8.
-- **Indexes:** 32 (11 primary keys + 21 unique/non-unique indexes, including `Media_organizationId_id_key`).
-- **Foreign keys:** 19 (including the 4 composite tenant-isolation FKs above).
-- **Triggers:** `enforce_media_post_same_org_trigger` on `"_MediaToPost"`.
+### Schema & Migration Agreement Check (26 Dec 2026)
+- `prisma/schema.prisma` matches `prisma/migrations/20261224010000_stage_f1_facebook_publishing/migration.sql` exactly (both enums, `SocialAccount.pageTasks`, `PostTarget_organizationId_id_key`, `PublishAttempt` table, unique keys, indexes, and all 3 composite FKs).
+- `npx prisma migrate status` against Neon `neondb`: **5 migrations found, "Database schema is up to date!"**
 
 ## 2. Planned Future Schema Additions (Not Implemented Yet)
-Add these **only** via additive Prisma migrations when their respective MVP or stretch phase begins:
-
 | Planned Addition | Purpose | Target Phase |
 |---|---|---|
-| `PublishAttempt` model | Per-target execution history (`attemptNo`, `outcome`, sanitized response/error code, duration) | MVP — Scheduling & `DemoAdapter` |
-| `Post.scheduledTz` (or IANA timezone column) | Preserve user-facing IANA timezone alongside UTC `scheduledAt` | MVP — Scheduling |
-| `PostTarget.idempotencyKey`, `demoPayload?`, `nextRetryAt?` / `lockedAt?` | Idempotent execution, safe atomic claims, recorded demo payload | MVP — Scheduling & `DemoAdapter` |
-| `Post.version` & `Approval.postVersion` | Optimistic locking & explicit approval invalidation on material edits | MVP — Approval workflow |
-| `AuditLog` model | Append-only record of sensitive actions (approvals, role changes, account actions) | Supporting MVP / Should |
-| `Notification` model | In-app alerts for approval requests and publish failures | Supporting MVP / Should |
-| `OAuthState` model | Short-lived, single-use CSRF/PKCE state for live OAuth | Conditional — Live OAuth only |
-| `Invitation` model | Expiring invite tokens | Deferred — Invitations |
-| Auth.js `Account`, `Session`, `VerificationToken` | Needed only for Google sign-in, email verification, or password recovery | Deferred |
-
-> **Design rule:** Keep existing model names (`Organization`, `OrganizationMember`, `Media`, `AnalyticsSnapshot`). Do not introduce duplicate `Workspace`, `Membership`, or `MediaAsset` tables.
+| `Post.scheduledTz` | Preserve user-facing IANA timezone alongside UTC `scheduledAt` | Stage F2 — Automatic Scheduling |
+| `Post.version` / `Approval.postVersion` | Explicit optimistic concurrency version tracking | Optional hardening |
+| `AuditLog` model | Append-only record of sensitive workspace events | Supporting MVP |
+| `Notification` model | In-app alerts for approval requests and publish outcomes | Supporting MVP |
+| `Invitation` model | Expiring workspace invite tokens | Deferred |
 
 ## 3. Multi-Tenant Data Isolation Strategy
-Model: **shared PostgreSQL database, shared schema, `organizationId` discriminator**.
-
-1. **Request layer (implemented & tested):** `src/lib/dal.ts` resolves the Auth.js session, revalidates `User` in PostgreSQL, loads `OrganizationMember` rows, sanitizes `sf_active_org` as an untrusted preference, provides `requireTenantContext()` / `requireOrganizationAccess()`, and enforces `src/lib/permissions.ts` (`TenantForbiddenError`).
-2. **Schema layer (implemented & database verified):** Composite FKs enforce same-organization ownership for `PostTarget → Post`, `PostTarget → SocialAccount`, `Approval → Post`, and `AnalyticsSnapshot → SocialAccount`. `Media_organizationId_id_key` and `enforce_media_post_same_org_trigger` on `_MediaToPost` enforce same-organization media attachment at the PostgreSQL level.
-3. **Service/query layer (helpers implemented on `main`):** Use `src/lib/tenant.ts` (`scopeByOrg`, `scopeRecordByOrg`, `assertTenantRecord`, `assertAffectedCount`, `assertOrgMember`, `assertOrgSocialAccounts`, `assertOrgMedia`) in all upcoming modules so every query/write uses verified `organizationId` (`findFirst`, never bare `findUnique`), verifies nested IDs, and enforces membership for user-reference columns (`authorId`, `uploadedById`, `requestedById`, `reviewerId`, `connectedById`).
-4. **Verification (integration tested on `main`):** `tests/tenant-isolation.integration.test.ts` (11 real PostgreSQL tests on `socialfusion_test`) verifies cross-tenant denial for read/update/delete, tampered/malformed cookies, foreign account/media attachment (service guards + DB FK/trigger), removed members, dual-membership switching, and composite FKs.
-5. **PostgreSQL RLS:** Deferred as optional post-MVP hardening.
-
-## 4. Data Hygiene & Privacy Notes
-- Store only sanitized provider responses once live adapters exist; never log or persist raw secrets/passwords.
-- Disconnecting a live social account (planned) must clear encrypted token columns immediately.
-- `DEMO` accounts must always keep token columns `null` and `DEMO_PUBLISHED` targets must keep `platformPostId`/`platformPostUrl` `null`.
-- Account deletion / Meta data-deletion callbacks are **planned** before any public or Meta live integration.
+1. **Request layer:** `src/lib/dal.ts` resolves session, revalidates `User` in PostgreSQL, loads `OrganizationMember`, treats `sf_active_org` as an untrusted hint, and enforces `src/lib/permissions.ts`.
+2. **Schema layer:** Composite FKs enforce same-organization ownership for `PostTarget → Post`, `PostTarget → SocialAccount`, `Approval → Post`, `PublishAttempt → Post`, `PublishAttempt → PostTarget`, and `AnalyticsSnapshot → SocialAccount`. `_MediaToPost` is guarded by `enforce_media_post_same_org_trigger`.
+3. **Service/query layer:** `src/lib/tenant.ts` scopes all queries/writes by verified `organizationId`.
+4. **Hygiene:** Disconnecting a social account or receiving Meta error `190` clears encrypted token columns immediately. Failed/uncertain `PublishAttempt` rows never store raw access tokens.

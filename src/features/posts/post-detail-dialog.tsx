@@ -368,6 +368,15 @@ export function PostDetailDialog({
                     </strong>
                     .
                   </p>
+                  {nonPublishableTargets.length > 0 ? (
+                    <p className="text-[11px] text-muted-foreground">
+                      Live publishing is not yet available for{" "}
+                      {nonPublishableTargets
+                        .map((t) => `${t.displayName} (${PLATFORM_META[t.platform].shortLabel})`)
+                        .join(", ")}
+                      ; those targets will not be published.
+                    </p>
+                  ) : null}
                 </div>
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   <Button

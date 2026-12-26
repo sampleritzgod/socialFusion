@@ -566,10 +566,19 @@ export function PostsClient({
                 const allowEdit = canEditPost(post);
                 const allowDelete = canDeletePost(post);
                 const isReviewAction = canApprove && post.status === "PENDING_APPROVAL";
+                const hasPublishCapableTarget = post.targets.some(
+                  (t) =>
+                    t.canPublishPlatform && (t.status === "QUEUED" || t.status === "FAILED"),
+                );
+                const hasReadyPublishTarget = post.targets.some(
+                  (t) =>
+                    t.canPublishPlatform &&
+                    t.hasPublishPermission &&
+                    t.accountStatus === "ACTIVE" &&
+                    (t.status === "QUEUED" || t.status === "FAILED"),
+                );
                 const isPublishAction =
-                  canPublish &&
-                  post.status === "APPROVED" &&
-                  post.targets.some((t) => t.canPublishPlatform);
+                  canPublish && post.status === "APPROVED" && hasPublishCapableTarget;
                 const isSubmitAction = allowEdit && post.status === "DRAFT";
 
                 return (
@@ -622,10 +631,27 @@ export function PostsClient({
                       : null}
 
                     {post.status === "APPROVED" ? (
-                      <div className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-success/25 bg-success/10 px-2.5 py-1 text-[11px] font-medium text-success">
-                        <CheckCircle2 className="size-3 shrink-0" aria-hidden />
-                        <span>Approved — ready to publish</span>
-                      </div>
+                      hasReadyPublishTarget ? (
+                        <div className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-success/25 bg-success/10 px-2.5 py-1 text-[11px] font-medium text-success">
+                          <CheckCircle2 className="size-3 shrink-0" aria-hidden />
+                          <span>Approved — ready to publish</span>
+                        </div>
+                      ) : hasPublishCapableTarget ? (
+                        <div className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-warning/25 bg-warning/10 px-2.5 py-1 text-[11px] font-medium text-warning">
+                          <CheckCircle2 className="size-3 shrink-0" aria-hidden />
+                          <span>Approved — publishing authorization required</span>
+                        </div>
+                      ) : post.targets.length > 0 ? (
+                        <div className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-border bg-secondary/70 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                          <CheckCircle2 className="size-3 shrink-0" aria-hidden />
+                          <span>Approved — live publishing unavailable for selected channel(s)</span>
+                        </div>
+                      ) : (
+                        <div className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-border bg-secondary/70 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                          <CheckCircle2 className="size-3 shrink-0" aria-hidden />
+                          <span>Approved — no target channel selected</span>
+                        </div>
+                      )
                     ) : null}
 
                     {post.status === "PUBLISHED" || post.status === "PARTIALLY_FAILED" ? (

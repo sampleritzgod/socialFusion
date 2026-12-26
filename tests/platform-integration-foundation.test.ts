@@ -21,6 +21,7 @@ import {
 import {
   publishApprovedPost,
   PublishCapabilityError,
+  PublishUncertainOutcomeError,
 } from "@/services/publishing/publish-service";
 import { FacebookPublishValidationError } from "@/services/publishing/facebook-publisher";
 
@@ -371,5 +372,162 @@ describe("Fail-closed safety for unsupported platforms & operations", () => {
     expect(result.platformPostId).toBe("123_456");
     expect(result.platformPostUrl).toBe("https://www.facebook.com/123/posts/456/");
     expect(JSON.stringify(result)).not.toContain("page-secret");
+  });
+
+  it("retries only publishable Facebook target on mixed FAILED post and catches UNCERTAIN attempts older than 5 rows", async () => {
+    process.env.TOKEN_ENCRYPTION_KEY = VALID_KEY;
+    process.env.META_GRAPH_API_VERSION = "v25.0";
+    const { encryptToken } = await import("@/lib/crypto/token-encryption");
+    const { buildTokenAad } = await import("@/services/social-accounts/social-account-service");
+    const enc = encryptToken("EAAG_retry_page_secret", buildTokenAad("org_1", "FACEBOOK"));
+
+    const attemptCreateSpy = vi.fn().mockResolvedValue({ id: "att_new" });
+    const targetUpdateManySpy = vi.fn().mockResolvedValue({ count: 1 });
+    const postUpdateManySpy = vi.fn().mockResolvedValue({ count: 1 });
+
+    const mixedTargets = [
+      {
+        id: "t_fb",
+        socialAccountId: "acc_fb",
+        contentOverride: null,
+        status: "FAILED",
+        publishAttempts: [{ id: "att_1", attemptNumber: 1, status: "FAILED" }],
+        socialAccount: {
+          id: "acc_fb",
+          platform: "FACEBOOK",
+          mode: "LIVE",
+          status: "ACTIVE",
+          platformAccountId: "123",
+          displayName: "FB Page",
+          scopes: ["pages_show_list", "pages_read_engagement", "pages_manage_posts"],
+          pageTasks: ["CREATE_CONTENT"],
+          accessTokenEnc: enc.ciphertext,
+          lastVerifiedAt: new Date(),
+        },
+      },
+      {
+        id: "t_ig",
+        socialAccountId: "acc_ig",
+        contentOverride: null,
+        status: "FAILED",
+        publishAttempts: [{ id: "att_ig_1", attemptNumber: 1, status: "FAILED" }],
+        socialAccount: {
+          id: "acc_ig",
+          platform: "INSTAGRAM",
+          mode: "LIVE",
+          status: "ACTIVE",
+          platformAccountId: "ig_1",
+          displayName: "IG Account",
+          scopes: ["instagram_business_basic"],
+          pageTasks: [],
+          accessTokenEnc: enc.ciphertext,
+          lastVerifiedAt: new Date(),
+        },
+      },
+    ];
+
+    const fakeTx = {
+      post: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: "post_mixed",
+          organizationId: "org_1",
+          content: "Retry caption",
+          status: "FAILED",
+          targets: mixedTargets,
+          media: [],
+        }),
+        updateMany: postUpdateManySpy,
+        findUniqueOrThrow: vi.fn().mockResolvedValue({
+          id: "post_mixed",
+          organizationId: "org_1",
+          authorId: "u_1",
+          title: "Mixed",
+          content: "Retry caption",
+          status: "PARTIALLY_FAILED",
+          plannedFor: null,
+          scheduledAt: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          author: { id: "u_1", name: "Owner", email: "o@test" },
+          targets: [],
+          media: [],
+          approvals: [],
+          publishAttempts: [],
+        }),
+      },
+      postTarget: {
+        updateMany: targetUpdateManySpy,
+        findMany: vi.fn().mockResolvedValue([{ status: "PUBLISHED" }, { status: "FAILED" }]),
+      },
+      publishAttempt: {
+        create: attemptCreateSpy,
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+
+    const fakeDb = {
+      organizationMember: { findUnique: vi.fn().mockResolvedValue({ role: "OWNER" }) },
+      $transaction: vi.fn(async (cb: (tx: typeof fakeTx) => Promise<unknown>) => cb(fakeTx)),
+    } as unknown as PrismaClient;
+
+    const mockFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "123_777" }), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: "123_777",
+            permalink_url: "https://www.facebook.com/123/posts/777/",
+          }),
+          { status: 200 },
+        ),
+      );
+
+    await publishApprovedPost(
+      fakeDb,
+      { userId: "u_1", organizationId: "org_1", role: "OWNER" },
+      "post_mixed",
+      { fetchImpl: mockFetch },
+    );
+
+    // Only the Facebook target should be claimed on retry; already-FAILED Instagram is skipped.
+    expect(attemptCreateSpy).toHaveBeenCalledTimes(1);
+    expect(attemptCreateSpy.mock.calls[0]?.[0]?.data?.postTargetId).toBe("t_fb");
+
+    // Older UNCERTAIN attempt (beyond index 5) must still block blind retries.
+    fakeTx.post.findFirst.mockResolvedValueOnce({
+      id: "post_old_uncertain",
+      organizationId: "org_1",
+      content: "Retry caption",
+      status: "FAILED",
+      targets: [
+        {
+          id: "t_fb",
+          socialAccountId: "acc_fb",
+          contentOverride: null,
+          status: "FAILED",
+          publishAttempts: [
+            { id: "a7", attemptNumber: 7, status: "FAILED" },
+            { id: "a6", attemptNumber: 6, status: "FAILED" },
+            { id: "a5", attemptNumber: 5, status: "FAILED" },
+            { id: "a4", attemptNumber: 4, status: "FAILED" },
+            { id: "a3", attemptNumber: 3, status: "FAILED" },
+            { id: "a2", attemptNumber: 2, status: "UNCERTAIN" },
+            { id: "a1", attemptNumber: 1, status: "FAILED" },
+          ],
+          socialAccount: mixedTargets[0].socialAccount,
+        },
+      ],
+      media: [],
+    });
+
+    await expect(
+      publishApprovedPost(
+        fakeDb,
+        { userId: "u_1", organizationId: "org_1", role: "OWNER" },
+        "post_old_uncertain",
+        { fetchImpl: mockFetch },
+      ),
+    ).rejects.toBeInstanceOf(PublishUncertainOutcomeError);
   });
 });
