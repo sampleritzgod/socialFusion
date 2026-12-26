@@ -41,6 +41,11 @@ flowchart LR
   - `src/features/posts/posts-client.tsx`: displays publish action and `"Approved — ready to publish"` badge only when targets are actually publish-capable/authorized, distinguishing ready vs auth-required vs unavailable vs no-target states.
 - **Content Calendar (`/calendar`):** Monthly Sun–Sat grid, selected-date panel, unscheduled drafts panel, filters, timezone-safe `YYYY-MM-DD` bucketing, and composer/detail reuse.
 - **Approval Workflow (`/api/posts/[id]/{submit,withdraw,approve,reject}` + `approval-service.ts`):** Transactional guarded state machine (`DRAFT | REJECTED → PENDING_APPROVAL → APPROVED / REJECTED`, plus `withdraw` to `DRAFT`), mandatory rejection comment, validation gate on submit (`422`), material-edit reset preserving `Approval` history.
+- **Stage 3 — AI Content Intelligence (`/api/brand-voice`, `/api/ai/captions`, `src/services/ai/`):**
+  - `src/services/ai/ai-provider.ts`: isolated OpenAI-compatible Chat Completions client using server-side `fetch` + Zod validation, HTTPS enforcement (HTTP allowed only for localhost/loopback), no hardcoded model, bounded timeout (`25s`), `max_tokens: 1400`, untrusted-data prompt fencing (`<user_content_data>`), factual-integrity rules, and sanitized errors.
+  - `src/services/ai/brand-voice-service.ts`: one `BrandVoice` record per organization (`OWNER`/`ADMIN` `brand_voice:manage` write, workspace `read`).
+  - `src/services/ai/caption-service.ts`: DB-resolved active `LIVE` account platforms only (never trusts client platform names or sends OAuth tokens), atomic `AiDailyQuota` reservation (`updateMany` with `lt: dailyRequestLimit`), and metadata-only `AiUsageLog` (never stores prompt/response text).
+  - UI: compact expandable `BrandVoicePanel` on `/posts` + compact **AI caption assistant** inside `PostComposerDialog` with explicit review/apply (`Apply all`, `Apply original`, `Apply to <Platform>`, `Dismiss`). Fails closed with a clear configuration message when env vars are unset.
 - **Stage F1 — Facebook Live Publishing (`/api/posts/[id]/publish` + `src/services/publishing/`):**
   - **TX 1 (atomic claim):** Checks `post:publish` (`OWNER`/`ADMIN`), approval prerequisite (`APPROVED | FAILED | PARTIALLY_FAILED`), active account + `pages_manage_posts` + `CREATE_CONTENT`, Stage F1 payload validation (text, link, single image; rejects video, >1 image, unsupported MIME), checks **all** target `PublishAttempt` rows (no truncation) for `CLAIMED` or `UNCERTAIN` attempts, atomically claims parent `Post` + eligible targets (`publishImplemented || QUEUED`, preventing duplicate `UNSUPPORTED_PLATFORM` retries on mixed FB+IG posts), and inserts `PublishAttempt` with deterministic/request-scoped `idempotencyKey`.
   - **External HTTP (outside DB tx):** Decrypts Page token with `organizationId:FACEBOOK` AAD, posts to `/{pageId}/feed` or `/{pageId}/photos` via official Meta Graph API, fetches real `permalink_url` over HTTPS (returns `null` if unavailable — never fabricated).
@@ -51,6 +56,7 @@ flowchart LR
 - Instagram live publishing
 - LinkedIn, YouTube, and X integrations
 - Facebook video & multi-image publishing
+- AI image generation, image cropping, and AI video editing
 - External analytics sync (`AnalyticsSnapshot` has no ingestion pipeline)
 - Auth/publish rate limiting, email verification, password recovery, audit log table, and billing
 
@@ -112,5 +118,6 @@ Request flow: **Route Handler / Server Action → Auth/Tenant/Permission Guard (
 | Token theft / replay | AES-256-GCM encryption at rest with `organizationId:platform` AAD; tokens excluded from DTOs/logs; cleared on error `190` & disconnect | Active |
 | OAuth CSRF / replay | Single-use SHA-256 hashed `OAuthState` bound to user + org + PKCE S256 | Active |
 | Duplicate / ambiguous live publish | 2-phase atomic claim, `idempotencyKey` unique constraint, full `CLAIMED`/`UNCERTAIN` check blocking blind retry | Active |
+| AI provider & prompt safety | Server-only credentials, HTTPS check, `<user_content_data>` untrusted-data fence, DB-resolved platforms, strict Zod output validation, atomic daily quota, metadata-only usage log | Active |
 | Brute force / abuse | Rate limiting on auth, upload, and publish routes | **Planned / Not implemented** |
 | Meta data deletion callbacks | `/api/webhooks/meta/data-deletion` | **Planned (required before public launch)** |

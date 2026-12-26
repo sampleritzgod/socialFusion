@@ -29,6 +29,13 @@ All implemented endpoints enforce session auth (`401`), verified `OrganizationMe
 | `GET` / `DELETE` | `/api/media/[id]` | `read` / `media:manage` | Reads metadata or deletes unused asset (`409` if attached to any post). |
 | `GET` | `/api/media/[id]/file` | `read` | Streams media bytes through authenticated tenant-authorized endpoint (`?download=1` supported). |
 
+### AI Content Intelligence (Stage 3)
+| Method | Path | Permission | Behavior |
+|---|---|---|---|
+| `GET` | `/api/brand-voice` | `read` | Returns the active organization's `BrandVoice` profile (or default empty DTO). |
+| `PUT` | `/api/brand-voice` | `brand_voice:manage` | Validates & upserts the organization's `BrandVoice` profile (`OWNER`/`ADMIN` only). |
+| `POST` | `/api/ai/captions` | `post:write` | Validates idea + optional existing caption + `socialAccountIds` (resolved strictly from DB as active `LIVE` accounts; never trusts client platforms/keys/URLs), reserves atomic daily quota (`429` if exceeded), returns structured `{ originalCaption, suggestions, quota, warnings }`. Returns `503` when unconfigured, `429` on provider rate limit, `504` on timeout, `502` on malformed/provider error. |
+
 ### Posts, Approvals & Stage F1 Facebook Publishing
 | Method | Path | Permission | Behavior |
 |---|---|---|---|
@@ -62,6 +69,7 @@ All implemented endpoints enforce session auth (`401`), verified `OrganizationMe
 | `post:publish` | ✔ | ✔ | — | — |
 | `media:write` | ✔ | ✔ | ✔ | — |
 | `media:manage` | ✔ | ✔ | — | — |
+| `brand_voice:manage` | ✔ | ✔ | — | — |
 | `read` | ✔ | ✔ | ✔ | ✔ |
 
 > Note: `EDITOR` can edit, submit, and withdraw only posts they authored. `OWNER`/`ADMIN` hold `post:manage`, `post:approve`, `post:publish`, and `media:manage`.

@@ -41,6 +41,7 @@ import {
 } from "@/features/posts/post-status-badge";
 import { PlatformIcon } from "@/features/social-accounts/platform-icon";
 import { cn } from "@/lib/utils";
+import type { AiQuotaStatusDTO } from "@/schemas/ai";
 import type { MediaItemDTO } from "@/schemas/media";
 import type {
   EligibleSocialAccountDTO,
@@ -95,6 +96,8 @@ export function CalendarClient({
   canPublish,
   canUploadMedia = false,
   mediaStorageConfigured = false,
+  aiConfigured = false,
+  initialAiQuota = null,
   roleLabel,
 }: {
   initialPosts: PostItemDTO[];
@@ -108,6 +111,8 @@ export function CalendarClient({
   canPublish: boolean;
   canUploadMedia?: boolean;
   mediaStorageConfigured?: boolean;
+  aiConfigured?: boolean;
+  initialAiQuota?: AiQuotaStatusDTO | null;
   roleLabel: string;
 }) {
   const router = useRouter();
@@ -782,6 +787,8 @@ export function CalendarClient({
         canUploadMedia={canUploadMedia}
         mediaStorageConfigured={mediaStorageConfigured}
         onMediaUploaded={handleMediaUploaded}
+        aiConfigured={aiConfigured}
+        initialAiQuota={initialAiQuota}
       />
 
       <PostDetailDialog

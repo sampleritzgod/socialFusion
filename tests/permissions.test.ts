@@ -14,6 +14,7 @@ describe("role permissions", () => {
     expect(can("ADMIN", "post:manage")).toBe(true);
     expect(can("ADMIN", "media:write")).toBe(true);
     expect(can("ADMIN", "media:manage")).toBe(true);
+    expect(can("ADMIN", "brand_voice:manage")).toBe(true);
   });
 
   it("editor can write content and upload media but not approve, publish, delete media/posts, or manage", () => {
@@ -21,6 +22,7 @@ describe("role permissions", () => {
     expect(can("EDITOR", "post:manage")).toBe(false);
     expect(can("EDITOR", "media:write")).toBe(true);
     expect(can("EDITOR", "media:manage")).toBe(false);
+    expect(can("EDITOR", "brand_voice:manage")).toBe(false);
     expect(can("EDITOR", "post:approve")).toBe(false);
     expect(can("EDITOR", "post:publish")).toBe(false);
     expect(can("EDITOR", "account:manage")).toBe(false);

@@ -46,6 +46,7 @@ import {
 } from "@/features/media/media-library-client";
 import { PlatformIcon } from "@/features/social-accounts/platform-icon";
 import { cn } from "@/lib/utils";
+import type { AiQuotaStatusDTO, BrandVoiceDTO } from "@/schemas/ai";
 import type { MediaItemDTO } from "@/schemas/media";
 import type {
   EligibleSocialAccountDTO,
@@ -53,6 +54,7 @@ import type {
   PostStatusValue,
   PostSummaryDTO,
 } from "@/schemas/post";
+import { BrandVoicePanel } from "./brand-voice-panel";
 import { formatAvailableFilterPlatforms } from "./composer-state";
 import { PostComposerDialog } from "./post-composer-dialog";
 import { PostDetailDialog } from "./post-detail-dialog";
@@ -83,7 +85,11 @@ export function PostsClient({
   canPublish,
   canUploadMedia,
   canManageMedia,
+  canManageBrandVoice = false,
   mediaStorageStatus,
+  brandVoice,
+  aiConfigured = false,
+  initialAiQuota = null,
   roleLabel,
   initialOpenComposer,
   initialStatusFilter = "all",
@@ -100,7 +106,11 @@ export function PostsClient({
   canPublish: boolean;
   canUploadMedia: boolean;
   canManageMedia: boolean;
+  canManageBrandVoice?: boolean;
   mediaStorageStatus: MediaStorageStatus;
+  brandVoice?: BrandVoiceDTO;
+  aiConfigured?: boolean;
+  initialAiQuota?: AiQuotaStatusDTO | null;
   roleLabel: string;
   initialOpenComposer: boolean;
   initialStatusFilter?: "all" | PostStatusValue;
@@ -401,6 +411,10 @@ export function PostsClient({
         />
       ) : (
         <>
+          {brandVoice ? (
+            <BrandVoicePanel initialBrandVoice={brandVoice} canManage={canManageBrandVoice} />
+          ) : null}
+
           {errorMessage ? (
             <div className="mb-5">
               <FormAlert>{errorMessage}</FormAlert>
@@ -848,6 +862,8 @@ export function PostsClient({
         canUploadMedia={canUploadMedia}
         mediaStorageConfigured={mediaStorageStatus.configured}
         onMediaUploaded={handleMediaUploaded}
+        aiConfigured={aiConfigured}
+        initialAiQuota={initialAiQuota}
       />
 
       <PostDetailDialog

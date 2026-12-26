@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyPlatformAiSuggestionToAccounts,
   applyPlatformCaptionSuggestion,
   buildSanitizedTargetOverrides,
+  formatAiSuggestionCaption,
   formatAvailableFilterPlatforms,
   getAccountValidationSummary,
   getFirstInvalidAccountId,
@@ -234,5 +236,45 @@ describe("composer-state helper", () => {
     expect(formatAvailableFilterPlatforms([], [])).toEqual([]);
     expect(formatAvailableFilterPlatforms([fb], [])).toEqual(["FACEBOOK"]);
     expect(formatAvailableFilterPlatforms([fb], [postWithIg])).toEqual(["INSTAGRAM", "FACEBOOK"]);
+  });
+
+  it("maps platform AI suggestions only to selected accounts of that platform and formats hashtags safely", () => {
+    const fb1 = makeAccount({ id: "acc_fb_1", platform: "FACEBOOK" });
+    const fb2 = makeAccount({ id: "acc_fb_2", platform: "FACEBOOK" });
+    const fbUnselected = makeAccount({ id: "acc_fb_3", platform: "FACEBOOK" });
+    const ig = makeAccount({ id: "acc_ig", platform: "INSTAGRAM" });
+
+    const initial = { acc_ig: "Keep my custom Instagram caption" };
+    const formatted = formatAiSuggestionCaption({
+      platform: "FACEBOOK",
+      caption: "Autumn roast arrives Friday.",
+      hashtags: ["AutumnRoast", "#autumnroast", "LocalCoffee"],
+    });
+    expect(formatted).toBe("Autumn roast arrives Friday.\n\n#AutumnRoast #LocalCoffee");
+
+    // Hashtags that would exceed X's 280-char limit are omitted instead of overflowing.
+    const longX = "x".repeat(275);
+    expect(
+      formatAiSuggestionCaption({
+        platform: "X",
+        caption: longX,
+        hashtags: ["#TooLongForX"],
+      }),
+    ).toBe(longX);
+
+    const updated = applyPlatformAiSuggestionToAccounts(
+      initial,
+      [fb1, fb2, fbUnselected, ig],
+      ["acc_fb_1", "acc_fb_2", "acc_ig"],
+      "FACEBOOK",
+      formatted,
+    );
+
+    expect(updated).toEqual({
+      acc_ig: "Keep my custom Instagram caption",
+      acc_fb_1: formatted,
+      acc_fb_2: formatted,
+    });
+    expect(updated).not.toHaveProperty("acc_fb_3");
   });
 });

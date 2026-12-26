@@ -10,6 +10,7 @@ import {
   Info,
   Link2,
   RotateCcw,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -38,6 +39,13 @@ import {
   type PlatformValidationIssue,
 } from "@/lib/platform-validation";
 import { cn } from "@/lib/utils";
+import {
+  AI_IDEA_MAX_LENGTH,
+  AI_IDEA_MIN_LENGTH,
+  type AiPlatformSuggestionDTO,
+  type AiQuotaStatusDTO,
+  type GenerateCaptionsResponseDTO,
+} from "@/schemas/ai";
 import type { MediaItemDTO } from "@/schemas/media";
 import {
   POST_CAPTION_MAX,
@@ -48,7 +56,9 @@ import {
   type PostItemDTO,
 } from "@/schemas/post";
 import {
+  applyPlatformAiSuggestionToAccounts,
   buildSanitizedTargetOverrides,
+  formatAiSuggestionCaption,
   getAccountValidationSummary,
   getFirstInvalidAccountId,
   getPlatformEditorValue,
@@ -91,6 +101,8 @@ export function PostComposerDialog({
   canUploadMedia = false,
   mediaStorageConfigured = false,
   onMediaUploaded,
+  aiConfigured = false,
+  initialAiQuota = null,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -103,6 +115,8 @@ export function PostComposerDialog({
   canUploadMedia?: boolean;
   mediaStorageConfigured?: boolean;
   onMediaUploaded?: (item: MediaItemDTO) => void;
+  aiConfigured?: boolean;
+  initialAiQuota?: AiQuotaStatusDTO | null;
 }) {
   const inlineUploadInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -144,7 +158,13 @@ export function PostComposerDialog({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [previewItem, setPreviewItem] = useState<MediaItemDTO | null>(null);
 
-  const isBusy = busyAction !== null;
+  const [aiIdea, setAiIdea] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiQuota, setAiQuota] = useState<AiQuotaStatusDTO | null>(initialAiQuota);
+  const [aiResult, setAiResult] = useState<GenerateCaptionsResponseDTO | null>(null);
+
+  const isBusy = busyAction !== null || aiBusy;
 
   const mediaPool = useMemo(() => {
     const map = new Map<string, MediaItemDTO>();
@@ -250,6 +270,99 @@ export function PostComposerDialog({
       if (prev.includes(item.id) || prev.length >= POST_MAX_MEDIA) return prev;
       return [...prev, item.id];
     });
+  }
+
+  async function handleGenerateCaptions() {
+    if (isBusy || !aiConfigured) return;
+    setAiError(null);
+
+    const effectiveIdea = aiIdea.trim() || content.trim();
+    if (effectiveIdea.length < AI_IDEA_MIN_LENGTH) {
+      setAiError(
+        `Enter at least ${AI_IDEA_MIN_LENGTH} characters in the content idea or original caption first.`,
+      );
+      return;
+    }
+
+    setAiBusy(true);
+    try {
+      const res = await fetch("/api/ai/captions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idea: effectiveIdea,
+          existingCaption: content.trim() || null,
+          socialAccountIds: selectedAccountIds,
+        }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as Partial<GenerateCaptionsResponseDTO> & {
+        error?: string;
+      };
+
+      if (payload.quota) {
+        setAiQuota(payload.quota);
+      }
+
+      if (!res.ok || !payload.originalCaption || !Array.isArray(payload.suggestions)) {
+        setAiError(payload.error ?? "Could not generate captions right now.");
+        return;
+      }
+
+      setAiResult({
+        originalCaption: payload.originalCaption,
+        suggestions: payload.suggestions,
+        quota: payload.quota ?? aiQuota ?? { usedToday: 0, dailyLimit: 0, remainingToday: 0, usageDate: "" },
+        warnings: payload.warnings ?? [],
+      });
+    } catch {
+      setAiError("Network error while contacting the AI caption assistant. Please try again.");
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  function handleApplyOriginalSuggestion() {
+    if (!aiResult) return;
+    setContent(aiResult.originalCaption);
+  }
+
+  function handleApplyPlatformSuggestion(suggestion: AiPlatformSuggestionDTO) {
+    const formatted = formatAiSuggestionCaption(suggestion);
+    setTargetOverrides((prev) =>
+      applyPlatformAiSuggestionToAccounts(
+        prev,
+        eligibleAccounts,
+        selectedAccountIds,
+        suggestion.platform,
+        formatted,
+      ),
+    );
+    const matchingSelected = selectedAccountIds.find(
+      (id) => accountMap.get(id)?.platform === suggestion.platform,
+    );
+    if (matchingSelected) {
+      setSelectedPlatformId(matchingSelected);
+    }
+  }
+
+  function handleApplyAllSuggestions() {
+    if (!aiResult) return;
+    setContent(aiResult.originalCaption);
+    setTargetOverrides((prev) => {
+      let next = prev;
+      for (const suggestion of aiResult.suggestions) {
+        const formatted = formatAiSuggestionCaption(suggestion);
+        next = applyPlatformAiSuggestionToAccounts(
+          next,
+          eligibleAccounts,
+          selectedAccountIds,
+          suggestion.platform,
+          formatted,
+        );
+      }
+      return next;
+    });
+    setAiResult(null);
   }
 
   async function handlePersist(intent: "draft" | "submit") {
@@ -628,7 +741,179 @@ export function PostComposerDialog({
                   )}
                 </section>
 
-                {/* 2. Original caption */}
+                {/* 2. AI Caption Assistant */}
+                <section
+                  aria-label="AI caption assistant"
+                  className="space-y-2.5 rounded-2xl border border-border bg-secondary/25 p-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Sparkles
+                        className="size-3.5 text-primary dark:text-[#5EBE97]"
+                        aria-hidden
+                      />
+                      <h3 className="text-xs font-semibold text-foreground">AI caption assistant</h3>
+                    </div>
+                    {aiConfigured && aiQuota && aiQuota.dailyLimit > 0 ? (
+                      <span className="text-[11px] text-muted-foreground tabular-nums">
+                        {aiQuota.remainingToday}/{aiQuota.dailyLimit} left today
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {!aiConfigured ? (
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      AI caption generation is not configured on this server. Set{" "}
+                      <code className="font-mono text-[11px]">AI_API_KEY</code>,{" "}
+                      <code className="font-mono text-[11px]">AI_BASE_URL</code>, and{" "}
+                      <code className="font-mono text-[11px]">AI_MODEL</code> to enable it.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="grid gap-2">
+                        <Label htmlFor="ai-content-idea" className="sr-only">
+                          Content idea
+                        </Label>
+                        <Textarea
+                          id="ai-content-idea"
+                          value={aiIdea}
+                          maxLength={AI_IDEA_MAX_LENGTH}
+                          disabled={isBusy}
+                          onChange={(e) => setAiIdea(e.target.value)}
+                          placeholder="Describe your post idea, or leave blank to refine your current caption…"
+                          rows={2}
+                        />
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] text-muted-foreground">
+                            {selectedAccountIds.length > 0
+                              ? "Drafts an original caption plus versions for your selected platforms."
+                              : "Select connected accounts above to also draft platform versions."}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            disabled={
+                              isBusy ||
+                              (aiQuota !== null &&
+                                aiQuota.dailyLimit > 0 &&
+                                aiQuota.remainingToday <= 0)
+                            }
+                            onClick={() => void handleGenerateCaptions()}
+                          >
+                            <Sparkles className="size-3.5" aria-hidden />
+                            {aiBusy ? "Generating…" : "Generate captions"}
+                          </Button>
+                        </div>
+                      </div>
+
+                      {aiError ? <FormAlert>{aiError}</FormAlert> : null}
+
+                      {aiResult ? (
+                        <div className="space-y-3 rounded-xl border border-primary/25 bg-card p-3.5 dark:border-[#5EBE97]/25">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs font-semibold text-foreground">
+                              Review AI suggestions
+                            </p>
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                                onClick={() => setAiResult(null)}
+                              >
+                                Dismiss
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="h-7 px-2.5 text-xs"
+                                onClick={handleApplyAllSuggestions}
+                              >
+                                Apply all
+                              </Button>
+                            </div>
+                          </div>
+
+                          {aiResult.warnings.length > 0 ? (
+                            <p className="text-[11px] text-muted-foreground">
+                              {aiResult.warnings.join(" ")}
+                            </p>
+                          ) : null}
+
+                          <div className="space-y-1.5 rounded-lg border border-border bg-secondary/25 p-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold text-foreground">
+                                Original caption
+                              </span>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-6 px-2 text-[11px]"
+                                onClick={handleApplyOriginalSuggestion}
+                              >
+                                Apply original
+                              </Button>
+                            </div>
+                            <p className="text-xs leading-relaxed whitespace-pre-wrap text-foreground/90">
+                              {aiResult.originalCaption}
+                            </p>
+                          </div>
+
+                          {aiResult.suggestions.map((suggestion) => {
+                            const label = PLATFORM_META[suggestion.platform].shortLabel;
+                            return (
+                              <div
+                                key={suggestion.platform}
+                                className="space-y-1.5 rounded-lg border border-border bg-secondary/25 p-2.5"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
+                                    <PlatformIcon
+                                      platform={suggestion.platform}
+                                      className="size-3.5"
+                                    />
+                                    {label}
+                                  </span>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-6 px-2 text-[11px]"
+                                    onClick={() => handleApplyPlatformSuggestion(suggestion)}
+                                  >
+                                    Apply to {label}
+                                  </Button>
+                                </div>
+                                {suggestion.hook ? (
+                                  <p className="text-[11px] text-muted-foreground">
+                                    <span className="font-medium text-foreground/80">Hook:</span>{" "}
+                                    {suggestion.hook}
+                                  </p>
+                                ) : null}
+                                <p className="text-xs leading-relaxed whitespace-pre-wrap text-foreground/90">
+                                  {suggestion.caption}
+                                </p>
+                                {suggestion.hashtags.length > 0 ? (
+                                  <p className="text-[11px] text-primary dark:text-[#5EBE97]">
+                                    {suggestion.hashtags.join(" ")}
+                                  </p>
+                                ) : null}
+                              </div>
+                            );
+                          })}
+                          <p className="text-[10.5px] text-muted-foreground">
+                            Suggestions are not saved automatically. Review facts before applying.
+                          </p>
+                        </div>
+                      ) : null}
+                    </>
+                  )}
+                </section>
+
+                {/* 3. Original caption */}
                 <section aria-label="Original caption" className="grid gap-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <Label htmlFor="post-caption">Original caption</Label>

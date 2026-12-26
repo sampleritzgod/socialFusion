@@ -1,5 +1,6 @@
 import { SUPPORTED_PLATFORMS, type SupportedPlatform } from "@/config/platforms";
-import type { PlatformValidationIssue } from "@/lib/platform-validation";
+import { PLATFORM_CONSTRAINTS, type PlatformValidationIssue } from "@/lib/platform-validation";
+import type { AiPlatformSuggestionDTO } from "@/schemas/ai";
 import type { EligibleSocialAccountDTO, PostItemDTO } from "@/schemas/post";
 
 /**
@@ -140,6 +141,58 @@ export function applyPlatformCaptionSuggestion(
   suggestion: PlatformCaptionSuggestion,
 ): ComposerTargetOverrideMap {
   return setPlatformCaptionOverride(overrides, suggestion.socialAccountId, suggestion.caption);
+}
+
+/**
+ * Formats an AI platform suggestion with its hashtags appended when they fit
+ * cleanly inside the platform's documented character limit.
+ */
+export function formatAiSuggestionCaption(
+  suggestion: Pick<AiPlatformSuggestionDTO, "platform" | "caption" | "hashtags">,
+): string {
+  const base = suggestion.caption.trim();
+  const maxLen = PLATFORM_CONSTRAINTS[suggestion.platform].maxCaptionLength;
+  const lowerBase = base.toLowerCase();
+  const newTags: string[] = [];
+  const seen = new Set<string>();
+
+  for (const raw of suggestion.hashtags) {
+    const cleaned = raw.trim().replace(/^#+/, "").replace(/\s+/g, "");
+    if (!cleaned) continue;
+    const tag = `#${cleaned}`;
+    const key = tag.toLowerCase();
+    if (seen.has(key) || lowerBase.includes(key)) continue;
+    seen.add(key);
+    newTags.push(tag);
+  }
+
+  if (newTags.length === 0) return base;
+  const withTags = `${base}\n\n${newTags.join(" ")}`;
+  return withTags.length <= maxLen ? withTags : base;
+}
+
+/**
+ * Applies a platform-level AI caption suggestion to every currently selected
+ * account of that platform without modifying any other platform's overrides.
+ */
+export function applyPlatformAiSuggestionToAccounts(
+  overrides: ComposerTargetOverrideMap,
+  accounts: readonly Pick<EligibleSocialAccountDTO, "id" | "platform">[],
+  selectedAccountIds: readonly string[],
+  platform: SupportedPlatform,
+  caption: string,
+): ComposerTargetOverrideMap {
+  const selectedSet = new Set(selectedAccountIds);
+  let next = overrides;
+  for (const account of accounts) {
+    if (account.platform === platform && selectedSet.has(account.id)) {
+      next = applyPlatformCaptionSuggestion(next, {
+        socialAccountId: account.id,
+        caption,
+      });
+    }
+  }
+  return next;
 }
 
 /**

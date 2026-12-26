@@ -2,10 +2,10 @@
 
 A multi-tenant SaaS workspace for planning, reviewing, previewing, and publishing social media content from one place.
 
-> **Status: Stages A–E, Stage 2 Unified Publish, Platform Integration Foundation, and Stage F1 Facebook Publishing Implemented (`feat/stage-f1-facebook-publishing`).**  
-> SocialFusion supports email/password and Google OAuth sign-in (Auth.js v5 JWT, persistent DB `User.id`, no unsafe auto-linking, explicit authenticated Google linking), multi-tenant organizations with 4-role RBAC, Midnight Emerald light/dark UI, a platform-agnostic integration registry (`src/services/platforms/*`), official OAuth connections for **Facebook Pages** and **Instagram Professional accounts (Business & Creator)** with AES-256-GCM encrypted token storage, a **Media Library**, a **Unified Publish Composer** with isolated per-platform captions, live approximation previews, inline upload, and direct `Save draft` / `Submit for approval`, a timezone-safe **Content Calendar**, a complete **Approval Workflow**, and **Stage F1 live Facebook Page publishing** (`text`, `link`, and single-image photo via Meta Graph API, 2-phase atomic claims, `PublishAttempt` history, and `UNCERTAIN` timeout protection).
+> **Status: Stages A–E, Stage 2 Unified Publish, Platform Integration Foundation, Stage F1 Facebook Publishing, and Stage 3 AI Content Intelligence Implemented (`feat/stage-f1-facebook-publishing`).**  
+> SocialFusion supports email/password and Google OAuth sign-in (Auth.js v5 JWT, persistent DB `User.id`, no unsafe auto-linking, explicit authenticated Google linking), multi-tenant organizations with 4-role RBAC, Midnight Emerald light/dark UI, a platform-agnostic integration registry (`src/services/platforms/*`), official OAuth connections for **Facebook Pages** and **Instagram Professional accounts (Business & Creator)** with AES-256-GCM encrypted token storage, a **Media Library**, a **Unified Publish Composer** with isolated per-platform captions, live approximation previews, inline upload, and direct `Save draft` / `Submit for approval`, **Stage 3 AI Content Intelligence** (organization-scoped **Brand Voice** profile, OpenAI-compatible server-side caption assistant generating one original caption plus per-platform suggestions with daily quota metering and explicit user review/apply), a timezone-safe **Content Calendar**, a complete **Approval Workflow**, and **Stage F1 live Facebook Page publishing** (`text`, `link`, and single-image photo via Meta Graph API, 2-phase atomic claims, `PublishAttempt` history, and `UNCERTAIN` timeout protection).
 >
-> **Important:** Automated scheduling workers, Instagram live publishing, LinkedIn/YouTube/X integrations, AI caption/video features, analytics sync, and billing are **not implemented yet**. Live external Facebook Page publishing smoke testing has **not** been executed against a dedicated safe test Page in this verification gate.
+> **Important:** Automated scheduling workers, Instagram live publishing, LinkedIn/YouTube/X integrations, AI image/video editing, analytics sync, and billing are **not implemented yet**. External live Facebook Page publishing and real AI API smoke tests have **not** been executed in this environment (`AI_API_KEY` / `AI_BASE_URL` / `AI_MODEL` are unset locally).
 
 ## Principles
 - Official platform APIs only; no scraping, fake connections, fake publishing outcomes, or restriction bypassing.
@@ -23,6 +23,15 @@ A multi-tenant SaaS workspace for planning, reviewing, previewing, and publishin
 | **LinkedIn** | Planned / Unavailable | Planned / Unavailable | Planned / Unavailable | Fail-closed placeholder adapter only (`planned_unavailable`). |
 | **YouTube** | Planned / Unavailable | Planned / Unavailable | Planned / Unavailable | Fail-closed placeholder adapter only (`planned_unavailable`). |
 | **X** | Planned / Unavailable | Planned / Unavailable | Planned / Unavailable | Fail-closed placeholder adapter only (`planned_unavailable`). |
+
+## AI Content Intelligence Setup (Stage 3, Optional)
+Set these server-only environment variables in `.env` (never prefix with `NEXT_PUBLIC_`):
+- `AI_API_KEY` — API key for any OpenAI-compatible Chat Completions endpoint
+- `AI_BASE_URL` — base URL (HTTPS required for external hosts; HTTP allowed only for `localhost` / `127.0.0.1` / `::1`)
+- `AI_MODEL` — model identifier (never hardcoded in app code)
+- `AI_DAILY_REQUEST_LIMIT` — optional per-organization daily request cap (UTC day; defaults to `25`, max `500`)
+
+When unset, the UI shows a clear configuration message and fails closed (`503`) without generating fake captions.
 
 ## External OAuth Setup (Required for Real Connections)
 1. **Google Cloud OAuth (Application Sign-In):**
@@ -99,21 +108,23 @@ npx prisma migrate status         # confirms "Database schema is up to date!"
 > Integration tests use a dedicated local `socialfusion_test` database guarded by `tests/helpers/test-db.ts` (refuses non-`localhost`/`127.0.0.1` hosts and non-`*_test` database names). Start Docker PostgreSQL before running integration tests; never point tests at Neon.
 
 ## Current Implementation Status (26 Dec 2026, `feat/stage-f1-facebook-publishing`)
-- **Implemented & migration-verified on Neon (5 migrations):**
+- **Implemented & migration-verified on Neon (6 migrations):**
   - `20261207000000_init`
   - `20261221000000_enforce_media_post_same_org`
   - `20261223000000_add_auth_accounts_oauth_state_and_account_metadata`
   - `20261223010000_add_post_planned_for`
   - `20261224010000_stage_f1_facebook_publishing`
+  - `20261226010000_stage_3_ai_content_intelligence`
 - **Implemented & automated-test verified (unit + route tests):**
   - Stages A–E (Auth, Multi-Tenant RBAC, Meta OAuth foundations, Media Library, Posts, Calendar, Approvals).
-  - **Stage 2 — Unified Publish Experience:** single-screen responsive composer (`src/features/posts/post-composer-dialog.tsx`), isolated per-platform `contentOverride` helpers (`src/features/posts/composer-state.ts`, ready for future AI integration with no fake Generate button), platform-aware approximation previews (`src/features/posts/platform-preview-card.tsx`), inline compact media upload (`src/features/media/media-upload-zone.tsx`), honest account connection + publish-capability badges, dynamic platform filter options, and direct `Save draft` / `Submit for approval`.
+  - **Stage 2 — Unified Publish Experience:** single-screen responsive composer (`src/features/posts/post-composer-dialog.tsx`), isolated per-platform `contentOverride` helpers (`src/features/posts/composer-state.ts`), platform-aware approximation previews (`src/features/posts/platform-preview-card.tsx`), inline compact media upload (`src/features/media/media-upload-zone.tsx`), honest account connection + publish-capability badges, dynamic platform filter options, and direct `Save draft` / `Submit for approval`.
+  - **Stage 3 — AI Content Intelligence:** organization-scoped `BrandVoice` profile (`src/features/posts/brand-voice-panel.tsx`, `GET/PUT /api/brand-voice`, `brand_voice:manage` RBAC for `OWNER`/`ADMIN`), isolated OpenAI-compatible server-side AI provider (`src/services/ai/ai-provider.ts`), atomic daily quota reservation + metadata-only `AiUsageLog` (`src/services/ai/caption-service.ts`, `POST /api/ai/captions`), strict Zod output validation, and explicit review/apply UI inside the composer (never auto-saves or auto-publishes).
   - **Platform Integration Foundation:** registry (`src/services/platforms/registry.ts`), `facebook.ts`, `instagram.ts`, and fail-closed `planned-adapter.ts` for `linkedin.ts`, `youtube.ts`, and `x.ts`.
-  - **Stage F1 — Facebook Live Publishing:** `POST /api/posts/[id]/publish`, `src/services/publishing/facebook-publisher.ts`, `src/services/publishing/publish-service.ts` (OWNER/ADMIN `post:publish` gate, `pages_manage_posts` + `CREATE_CONTENT` gate, AES-256-GCM decryption, approval prerequisite, text/link/single-image validation, real ID/permalink persistence, 2-phase atomic claims, `PublishAttempt` history, duplicate/concurrency guard, partial multi-target failure handling, `AUTH_REQUIRED`/`RATE_LIMITED`/`TRANSIENT`/`PERMANENT`/`UNCERTAIN` error classification, and safe retry logic).
+  - **Stage F1 — Facebook Live Publishing:** `POST /api/posts/[id]/publish`, `src/services/publishing/facebook-publisher.ts`, `src/services/publishing/publish-service.ts`.
 - **Not verified in this gate / Blocked:**
-  - **PostgreSQL integration tests (10 test files):** blocked locally because Docker daemon / PostgreSQL on `127.0.0.1:5432` was not running during verification (unit tests & route tests passed).
-  - **External live Facebook Page publish smoke test:** **BLOCKED** pending a dedicated safe test Facebook Page and confirmed test credentials (do not post to customer/production Pages).
-  - **Manual browser verification** of Stage 2 composer responsive layouts and live HTTPS cookie behavior was not executed in this verification gate.
+  - **PostgreSQL integration tests (11 test files):** blocked locally while Docker daemon / PostgreSQL on `127.0.0.1:5432` is stopped (unit & route tests pass).
+  - **Real AI API smoke test:** **BLOCKED** (`AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL` unset in local `.env`).
+  - **External live Facebook Page publish smoke test:** **BLOCKED** pending a dedicated safe test Facebook Page and confirmed test credentials.
 
 ### Known Limitations
 - Instagram OAuth credentials (`META_INSTAGRAM_APP_ID`, `META_INSTAGRAM_APP_SECRET`, `META_INSTAGRAM_REDIRECT_URI`) are not configured locally; Instagram live publishing is not implemented.
@@ -140,9 +151,12 @@ docs/                               Architecture, requirements, DB, API, roadmap
 ```
 
 ## Current Data Model (Prisma 7)
-Implemented models in `prisma/schema.prisma` (12 models + `_MediaToPost` join table):
+Implemented models in `prisma/schema.prisma` (15 models, 11 enums + `_MediaToPost` join table):
 - `User`, `AuthAccount`, `OAuthState`
 - `Organization`, `OrganizationMember` (roles: `OWNER`, `ADMIN`, `EDITOR`, `VIEWER`)
+- `BrandVoice` (1 per org; tone, audience, industry, language, CTA, preferred keywords, avoided words)
+- `AiDailyQuota` (atomic per-org UTC daily request counter)
+- `AiUsageLog` (metadata-only usage ledger; no prompts or response text)
 - `SocialAccount` (`mode`: `LIVE` | `DEMO`; `platform`: `YOUTUBE` | `INSTAGRAM` | `FACEBOOK` | `LINKEDIN` | `X`; `scopes`, `pageTasks`, AES-256-GCM encrypted token columns)
 - `Post` (`status`: `DRAFT` … `CANCELLED`; `plannedFor` editorial date; `scheduledAt` UTC)
 - `PostTarget` (composite FKs `(organizationId, postId)` and `(organizationId, socialAccountId)`; unique `(organizationId, id)`)

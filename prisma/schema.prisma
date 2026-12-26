@@ -92,6 +92,12 @@ enum PublishRetryClass {
   UNCERTAIN
 }
 
+enum AiRequestStatus {
+  RESERVED
+  SUCCEEDED
+  FAILED
+}
+
 // ───────────── Identity & tenancy ─────────────
 
 model User {
@@ -113,6 +119,8 @@ model User {
   approvalsRequested Approval[]           @relation("ApprovalRequester")
   approvalsReviewed  Approval[]           @relation("ApprovalReviewer")
   connectedAccounts  SocialAccount[]
+  updatedBrandVoices BrandVoice[]         @relation("BrandVoiceUpdater")
+  aiUsageLogs        AiUsageLog[]
 }
 
 model AuthAccount {
@@ -168,6 +176,9 @@ model Organization {
   approvals       Approval[]
   publishAttempts PublishAttempt[]
   analytics       AnalyticsSnapshot[]
+  brandVoice      BrandVoice?
+  aiDailyQuotas   AiDailyQuota[]
+  aiUsageLogs     AiUsageLog[]
 }
 
 model OrganizationMember {
@@ -376,4 +387,65 @@ model AnalyticsSnapshot {
 
   @@unique([socialAccountId, date])
   @@index([organizationId, date])
+}
+
+// ───────────── AI Content Intelligence (Stage 3) ─────────────
+
+model BrandVoice {
+  id                  String   @id @default(cuid())
+  organizationId      String   @unique
+  businessDescription String?
+  industry            String?
+  targetAudience      String?
+  preferredTone       String?
+  preferredLanguage   String   @default("English")
+  defaultCallToAction String?
+  preferredKeywords   String[] @default([])
+  avoidWords          String[] @default([])
+  updatedById         String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  updatedBy    User?        @relation("BrandVoiceUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, id])
+}
+
+model AiDailyQuota {
+  id             String   @id @default(cuid())
+  organizationId String
+  /// UTC calendar date key (`YYYY-MM-DD`).
+  usageDate      String
+  requestCount   Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, usageDate])
+  @@index([usageDate])
+}
+
+/// Metadata-only usage ledger. Never stores raw prompts or AI response text.
+model AiUsageLog {
+  id             String          @id @default(cuid())
+  organizationId String
+  userId         String
+  provider       String
+  model          String
+  usageDate      String
+  status         AiRequestStatus @default(RESERVED)
+  inputTokens    Int?
+  outputTokens   Int?
+  errorCode      String?
+  createdAt      DateTime        @default(now())
+  finishedAt     DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, usageDate])
+  @@index([organizationId, createdAt])
+  @@index([userId])
 }

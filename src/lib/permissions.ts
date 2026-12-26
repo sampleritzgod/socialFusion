@@ -1,4 +1,4 @@
-import type { OrgRole } from "@/generated/prisma/enums";
+    import type { OrgRole } from "@/generated/prisma/enums";
 
 /**
  * Single source of truth for role-based access. Server code must call
@@ -14,6 +14,7 @@ export const permissions = [
   "post:publish",
   "media:write",
   "media:manage",
+  "brand_voice:manage",
   "read",
 ] as const;
 
@@ -30,6 +31,7 @@ const matrix: Record<OrgRole, readonly Permission[]> = {
     "post:publish",
     "media:write",
     "media:manage",
+    "brand_voice:manage",
     "read",
   ],
   EDITOR: ["post:write", "media:write", "read"],

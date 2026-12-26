@@ -5,6 +5,9 @@ import { PostStatus } from "@/generated/prisma/enums";
 import { getOrgContext } from "@/lib/dal";
 import { getDb } from "@/lib/db";
 import { can } from "@/lib/permissions";
+import { isAiProviderConfigured } from "@/config/env";
+import { getWorkspaceBrandVoice } from "@/services/ai/brand-voice-service";
+import { getWorkspaceAiQuotaStatus } from "@/services/ai/caption-service";
 import { listWorkspaceMedia } from "@/services/media/media-service";
 import { getMediaStorageStatus } from "@/services/media/storage";
 import { POST_STATUS_VALUES, type PostStatusValue } from "@/schemas/post";
@@ -41,10 +44,12 @@ export async function PostsView({
     role: active.role,
   };
 
-  const [initialPosts, eligibleAccounts, workspaceMedia] = await Promise.all([
+  const [initialPosts, eligibleAccounts, workspaceMedia, brandVoice, aiQuota] = await Promise.all([
     listWorkspacePosts(db, ctx),
     listEligibleSocialAccounts(db, ctx),
     listWorkspaceMedia(db, ctx),
+    getWorkspaceBrandVoice(db, ctx),
+    getWorkspaceAiQuotaStatus(db, ctx),
   ]);
 
   const initialSummary = {
@@ -68,7 +73,9 @@ export async function PostsView({
   const canPublish = can(active.role, "post:publish");
   const canUploadMedia = can(active.role, "media:write");
   const canManageMedia = can(active.role, "media:manage");
+  const canManageBrandVoice = can(active.role, "brand_voice:manage");
   const mediaStorageStatus = getMediaStorageStatus();
+  const aiConfigured = isAiProviderConfigured();
 
   const requestedStatus = params.status?.toUpperCase();
   const initialStatusFilter: "all" | PostStatusValue =
@@ -89,7 +96,11 @@ export async function PostsView({
       canPublish={canPublish}
       canUploadMedia={canUploadMedia}
       canManageMedia={canManageMedia}
+      canManageBrandVoice={canManageBrandVoice}
       mediaStorageStatus={mediaStorageStatus}
+      brandVoice={brandVoice}
+      aiConfigured={aiConfigured}
+      initialAiQuota={aiQuota}
       roleLabel={active.role.toLowerCase()}
       initialOpenComposer={canCreate && params.new === "1"}
       initialStatusFilter={initialStatusFilter}

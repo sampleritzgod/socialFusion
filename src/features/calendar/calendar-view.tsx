@@ -4,6 +4,8 @@ import { BusinessSetupCard } from "@/features/workspace/business-setup-card";
 import { getOrgContext } from "@/lib/dal";
 import { getDb } from "@/lib/db";
 import { can } from "@/lib/permissions";
+import { isAiProviderConfigured } from "@/config/env";
+import { getWorkspaceAiQuotaStatus } from "@/services/ai/caption-service";
 import { listWorkspaceMedia } from "@/services/media/media-service";
 import { getMediaStorageStatus } from "@/services/media/storage";
 import {
@@ -35,10 +37,11 @@ export async function CalendarView() {
     role: active.role,
   };
 
-  const [initialPosts, eligibleAccounts, workspaceMedia] = await Promise.all([
+  const [initialPosts, eligibleAccounts, workspaceMedia, aiQuota] = await Promise.all([
     listWorkspacePosts(db, ctx),
     listEligibleSocialAccounts(db, ctx),
     listWorkspaceMedia(db, ctx),
+    getWorkspaceAiQuotaStatus(db, ctx),
   ]);
 
   return (
@@ -54,6 +57,8 @@ export async function CalendarView() {
       canPublish={can(active.role, "post:publish")}
       canUploadMedia={can(active.role, "media:write")}
       mediaStorageConfigured={getMediaStorageStatus().configured}
+      aiConfigured={isAiProviderConfigured()}
+      initialAiQuota={aiQuota}
       roleLabel={active.role.toLowerCase()}
     />
   );

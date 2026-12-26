@@ -16,6 +16,7 @@ Tracks implemented & verified work honestly apart from external credential gates
 | **E. Approval Workflow** | Transactional `DRAFT | REJECTED → PENDING_APPROVAL → APPROVED / REJECTED`, `withdraw`, mandatory reject comment, validation gate on submit (`422`), material-edit reset, preserved history, live dashboard `Pending approvals` count. | **Implemented** | Route & unit tests passing; DB integration tests await local Docker Postgres re-run. |
 | **Platform Integration Foundation** | Platform-agnostic registry (`src/services/platforms/registry.ts`), `facebook.ts`, `instagram.ts`, fail-closed `planned-adapter.ts` (`linkedin.ts`, `youtube.ts`, `x.ts`), unified capability badges in Channels & Publish. | **Implemented** | Automated unit tests (`platform-integration-foundation.test.ts`) passing. |
 | **F1. Facebook Live Publishing** | `POST /api/posts/[id]/publish`, `facebook-publisher.ts`, `publish-service.ts`, migration `20261224010000_stage_f1_facebook_publishing` (`PublishAttempt`, `SocialAccount.pageTasks`). Supports text, link, and single image; enforces `post:publish` (`OWNER`/`ADMIN`), `pages_manage_posts` + `CREATE_CONTENT`, approval gate, 2-phase atomic claims, full `UNCERTAIN` attempt check, partial multi-target failure handling, rate-limit/auth/transient/permanent classification, and safe retry without re-claiming non-publishable `FAILED` targets. | **Implemented** | Automated unit/route/mocked-fetch tests passing; migration applied on Neon. **External live Facebook Page smoke test: BLOCKED** (needs dedicated safe test Page & credentials). |
+| **Stage 3. AI Content Intelligence** | Organization-scoped `BrandVoice` profile (`GET/PUT /api/brand-voice`, `brand_voice:manage` RBAC), isolated OpenAI-compatible server-side provider (`src/services/ai/ai-provider.ts`), `POST /api/ai/captions`, atomic daily quota (`AiDailyQuota`) + metadata-only `AiUsageLog`, strict Zod output validation, untrusted-data prompt boundary, compact `BrandVoicePanel`, and explicit review/apply UI in `PostComposerDialog` (no auto-save, no auto-publish). | **Implemented** | Automated unit, mocked-provider, and route tests passing; migration `20261226010000_stage_3_ai_content_intelligence` applied on Neon. **Real AI API smoke test: BLOCKED** (`AI_API_KEY`/`AI_BASE_URL`/`AI_MODEL` unset). |
 | **F2. Automatic Scheduling & Queue Workers** | Scheduled UTC instant + IANA timezone column (`Post.scheduledTz`), durable DB/queue sweeper, retries, cancel/reschedule. | **Planned** | Not implemented yet. |
 | **G. Analytics Sync & Expanded Dashboard** | Real provider metrics ingestion, historical trends, notification/audit views. | **Planned** | Internal persisted workflow counts live on Overview; external analytics not implemented. |
 | **H. Hardening, Browser QA & Release Readiness** | Rate limiting on auth/publish routes, full local Postgres integration re-run, manual desktop/mobile E2E walkthrough, safe live test-Page smoke test, OJT report pack. | **Pending** | Open items tracked below. |
@@ -34,10 +35,10 @@ Tracks implemented & verified work honestly apart from external credential gates
 Do not implement until explicitly scheduled as separate stages:
 - Instagram live publishing
 - LinkedIn, YouTube, and X integrations
-- AI caption generation & AI video editing
+- AI image generation, image cropping/resizing, AI video editing/trimming/subtitles
 - Automatic background scheduling / Redis + BullMQ workers
-- External analytics synchronization
-- Payment / billing integration
+- External analytics synchronization / Performance Coach
+- Payment / billing integration / AI credit purchasing
 - Unified inbox/DMs, social listening, mobile apps, white-labeling, advanced invitations, email notifications
 
 ## 4. Verification Gates

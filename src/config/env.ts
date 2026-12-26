@@ -28,6 +28,10 @@ const serverSchema = z.object({
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),
   MEDIA_STORAGE_DIR: z.string().optional(),
+  AI_API_KEY: z.string().optional(),
+  AI_BASE_URL: z.string().optional(),
+  AI_MODEL: z.string().optional(),
+  AI_DAILY_REQUEST_LIMIT: z.string().optional(),
 });
 
 export type ServerEnv = z.infer<typeof serverSchema>;
@@ -218,4 +222,99 @@ export function getLocalMediaStorageDir(): string {
     return path.resolve(configured);
   }
   return path.resolve(process.cwd(), ".data", "media");
+}
+
+// ───────────── AI Content Intelligence (Stage 3) ─────────────
+
+export const DEFAULT_AI_DAILY_REQUEST_LIMIT = 25;
+export const MAX_AI_DAILY_REQUEST_LIMIT = 500;
+
+const LOCAL_AI_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+export type AiProviderConfig = {
+  apiKey: string;
+  baseUrl: string;
+  providerHost: string;
+  model: string;
+  dailyRequestLimit: number;
+};
+
+/**
+ * Parses `AI_DAILY_REQUEST_LIMIT` (positive integer 1..500).
+ * Defaults to 25 requests per organization per UTC day when unset.
+ */
+export function getAiDailyRequestLimit(): number {
+  const raw = nonEmpty(process.env.AI_DAILY_REQUEST_LIMIT);
+  if (!raw) return DEFAULT_AI_DAILY_REQUEST_LIMIT;
+  if (!/^\d+$/.test(raw)) {
+    throw new IntegrationConfigError(
+      `AI_DAILY_REQUEST_LIMIT must be a whole number between 1 and ${MAX_AI_DAILY_REQUEST_LIMIT}.`,
+    );
+  }
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < 1 || parsed > MAX_AI_DAILY_REQUEST_LIMIT) {
+    throw new IntegrationConfigError(
+      `AI_DAILY_REQUEST_LIMIT must be a whole number between 1 and ${MAX_AI_DAILY_REQUEST_LIMIT}.`,
+    );
+  }
+  return parsed;
+}
+
+/**
+ * Reads and validates server-only OpenAI-compatible AI provider settings.
+ * Never hardcodes a model name; requires HTTPS for external endpoints and
+ * permits HTTP only for explicit localhost/loopback development hosts.
+ */
+export function getAiProviderConfig(): AiProviderConfig {
+  const apiKey = nonEmpty(process.env.AI_API_KEY);
+  const rawBaseUrl = nonEmpty(process.env.AI_BASE_URL);
+  const model = nonEmpty(process.env.AI_MODEL);
+
+  if (!apiKey || !rawBaseUrl || !model) {
+    throw new IntegrationConfigError(
+      "AI caption generation is not configured on this server. Set AI_API_KEY, AI_BASE_URL, and AI_MODEL.",
+    );
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(rawBaseUrl);
+  } catch {
+    throw new IntegrationConfigError("AI_BASE_URL must be a valid URL.");
+  }
+
+  if (parsedUrl.username || parsedUrl.password) {
+    throw new IntegrationConfigError("AI_BASE_URL must not contain embedded credentials.");
+  }
+
+  const protocol = parsedUrl.protocol.toLowerCase();
+  const hostname = parsedUrl.hostname.toLowerCase();
+  if (protocol === "http:") {
+    if (!LOCAL_AI_HOSTS.has(hostname)) {
+      throw new IntegrationConfigError(
+        "AI_BASE_URL must use HTTPS for external endpoints. HTTP is only allowed for localhost development.",
+      );
+    }
+  } else if (protocol !== "https:") {
+    throw new IntegrationConfigError("AI_BASE_URL must use HTTPS (or HTTP for localhost).");
+  }
+
+  const normalizedBaseUrl = `${parsedUrl.origin}${parsedUrl.pathname}`.replace(/\/+$/, "");
+  return {
+    apiKey,
+    baseUrl: normalizedBaseUrl,
+    providerHost: parsedUrl.host.toLowerCase(),
+    model,
+    dailyRequestLimit: getAiDailyRequestLimit(),
+  };
+}
+
+/** Returns true only when all required AI provider env vars pass validation. */
+export function isAiProviderConfigured(): boolean {
+  try {
+    getAiProviderConfig();
+    return true;
+  } catch {
+    return false;
+  }
 }
