@@ -152,7 +152,9 @@ export function AccountCard({
             ) : account.publishCapabilityState === "connected_not_authorized_for_publishing" ? (
               <Badge variant="warning">{account.publishCapabilityLabel}</Badge>
             ) : (
-              <Badge variant="muted">Publishing unavailable</Badge>
+              <Badge variant="muted">
+                {account.publishCapabilityLabel || "Publishing unavailable"}
+              </Badge>
             )
           ) : null}
         </div>

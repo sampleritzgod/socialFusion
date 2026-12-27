@@ -20,6 +20,9 @@ let testDb: PrismaClient;
 const VALID_KEY = randomBytes(32).toString("base64");
 const savedKey = process.env.TOKEN_ENCRYPTION_KEY;
 const savedVersion = process.env.META_GRAPH_API_VERSION;
+const savedIgAppId = process.env.META_INSTAGRAM_APP_ID;
+const savedIgSecret = process.env.META_INSTAGRAM_APP_SECRET;
+const savedIgRedirect = process.env.META_INSTAGRAM_REDIRECT_URI;
 
 async function seedFixture() {
   const [ownerA, adminA, editorA, viewerA, ownerB] = await Promise.all([
@@ -175,6 +178,12 @@ afterEach(() => {
   else process.env.TOKEN_ENCRYPTION_KEY = savedKey;
   if (savedVersion === undefined) delete process.env.META_GRAPH_API_VERSION;
   else process.env.META_GRAPH_API_VERSION = savedVersion;
+  if (savedIgAppId === undefined) delete process.env.META_INSTAGRAM_APP_ID;
+  else process.env.META_INSTAGRAM_APP_ID = savedIgAppId;
+  if (savedIgSecret === undefined) delete process.env.META_INSTAGRAM_APP_SECRET;
+  else process.env.META_INSTAGRAM_APP_SECRET = savedIgSecret;
+  if (savedIgRedirect === undefined) delete process.env.META_INSTAGRAM_REDIRECT_URI;
+  else process.env.META_INSTAGRAM_REDIRECT_URI = savedIgRedirect;
   vi.restoreAllMocks();
 });
 
@@ -529,5 +538,137 @@ describe("Facebook publishing service PostgreSQL integration (socialfusion_test)
       retryClass: "UNCERTAIN",
       providerErrorCode: "CRASH_AFTER_DISPATCH",
     });
+  });
+
+  it("publishes Instagram single-image posts end-to-end with idempotency, tenant isolation, RBAC, and mixed FB+IG partial failure", async () => {
+    process.env.META_INSTAGRAM_APP_ID = "ig-test-app";
+    process.env.META_INSTAGRAM_APP_SECRET = "ig-test-secret";
+    process.env.META_INSTAGRAM_REDIRECT_URI =
+      "http://localhost:3000/api/integrations/instagram/callback";
+
+    const s = await seedFixture();
+    const encIg = encryptToken("IGAA_test_token_secret", buildTokenAad(s.orgA.id, "INSTAGRAM"));
+    const igAccount = await testDb.socialAccount.create({
+      data: {
+        organizationId: s.orgA.id,
+        platform: "INSTAGRAM",
+        mode: "LIVE",
+        platformAccountId: "17841400099",
+        displayName: "Org A IG Business",
+        handle: "orgaig",
+        accountType: "BUSINESS",
+        status: "ACTIVE",
+        scopes: ["instagram_business_basic", "instagram_business_content_publish"],
+        pageTasks: [],
+        accessTokenEnc: encIg.ciphertext,
+        encryptionKeyVersion: encIg.keyVersion,
+        tokenExpiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        lastVerifiedAt: new Date(),
+      },
+    });
+    const cloudJpeg = await testDb.media.create({
+      data: {
+        organizationId: s.orgA.id,
+        uploadedById: s.ownerA.userId,
+        publicId: "cloudinary:socialfusion/publish-a/ig-photo",
+        url: "https://res.cloudinary.com/demo/image/upload/v1/socialfusion/publish-a/ig-photo.jpg",
+        type: "IMAGE",
+        mimeType: "image/jpeg",
+        bytes: 40_000,
+        width: 1080,
+        height: 1080,
+        name: "ig-photo.jpg",
+      },
+    });
+
+    const igPost = await createApprovedPost(s, {
+      content: "Stage 7 Instagram test",
+      socialAccountIds: [igAccount.id],
+      mediaIds: [cloudJpeg.id],
+    });
+
+    await expect(publishApprovedPost(testDb, s.editorA, igPost.id)).rejects.toBeInstanceOf(
+      TenantForbiddenError,
+    );
+    await expect(publishApprovedPost(testDb, s.ownerB, igPost.id)).rejects.toBeInstanceOf(
+      TenantNotFoundError,
+    );
+
+    const igFetch = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      const u = String(url);
+      if (u.includes("content_publishing_limit")) {
+        return new Response(
+          JSON.stringify({ data: [{ quota_usage: 0, config: { quota_total: 100 } }] }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith("/17841400099/media")) {
+        return new Response(JSON.stringify({ id: "ig_c_1" }), { status: 200 });
+      }
+      if (u.includes("/ig_c_1")) {
+        return new Response(JSON.stringify({ status_code: "FINISHED" }), { status: 200 });
+      }
+      if (u.endsWith("/17841400099/media_publish")) {
+        return new Response(JSON.stringify({ id: "1799990001" }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({ permalink: "https://www.instagram.com/p/STAGE7INT/" }),
+        { status: 200 },
+      );
+    });
+
+    const published = await publishApprovedPost(testDb, s.ownerA, igPost.id, {
+      requestIdempotencyKey: "ig-int-1",
+      fetchImpl: igFetch,
+    });
+    expect(published.status).toBe("PUBLISHED");
+    expect(published.targets[0]).toMatchObject({
+      status: "PUBLISHED",
+      platformPostId: "1799990001",
+      platformPostUrl: "https://www.instagram.com/p/STAGE7INT/",
+    });
+    expect(published.attempts[0]).toMatchObject({
+      status: "SUCCEEDED",
+      retryClass: "NONE",
+      platformPostId: "1799990001",
+    });
+    expect(published.attempts[0].dispatchedAtIso).not.toBeNull();
+    expect(JSON.stringify(published)).not.toContain("IGAA_test_token_secret");
+
+    // Idempotency replay returns persisted result with 0 extra fetch calls.
+    const calls = igFetch.mock.calls.length;
+    const replayed = await publishApprovedPost(testDb, s.ownerA, igPost.id, {
+      requestIdempotencyKey: "ig-int-1",
+      fetchImpl: igFetch,
+    });
+    expect(replayed).toEqual(published);
+    expect(igFetch).toHaveBeenCalledTimes(calls);
+
+    // Mixed FB + IG post where token 190 expires IG marks IG REAUTH_REQUIRED & keeps FB PUBLISHED.
+    const mixedPost = await createApprovedPost(s, {
+      content: "Mixed FB + IG",
+      socialAccountIds: [s.fbReadyA.id, igAccount.id],
+      mediaIds: [cloudJpeg.id],
+    });
+    const mixedFetch = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+      const u = String(url);
+      if (u.includes("graph.facebook.com") && u.endsWith("/photos")) {
+        return new Response(JSON.stringify({ id: "fb_p", post_id: "111000111_mix" }), { status: 200 });
+      }
+      if (u.includes("graph.facebook.com")) {
+        return new Response(JSON.stringify({ permalink_url: "https://www.facebook.com/111/posts/mix/" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: { code: 190 } }), { status: 400 });
+    });
+    const mixedRes = await publishApprovedPost(testDb, s.ownerA, mixedPost.id, {
+      readMedia: async () => ({ buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0]) }),
+      fetchImpl: mixedFetch,
+    });
+    expect(mixedRes.status).toBe("PARTIALLY_FAILED");
+    expect(mixedRes.targets.find((t) => t.platform === "FACEBOOK")?.status).toBe("PUBLISHED");
+    expect(mixedRes.targets.find((t) => t.platform === "INSTAGRAM")?.status).toBe("FAILED");
+    const refreshedIg = await testDb.socialAccount.findUniqueOrThrow({ where: { id: igAccount.id } });
+    expect(refreshedIg.status).toBe("REAUTH_REQUIRED");
+    expect(refreshedIg.accessTokenEnc).toBeNull();
   });
 });

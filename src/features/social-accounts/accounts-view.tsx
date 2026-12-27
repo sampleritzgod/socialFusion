@@ -36,6 +36,8 @@ const ERROR_MESSAGES: Record<string, string> = {
     "No manageable Facebook Pages were returned. In Facebook's authorization dialog, select your Page and try again.",
   facebook_publish_scope_denied:
     "Facebook did not grant posting permission (pages_manage_posts). Your existing connection was preserved.",
+  instagram_publish_scope_denied:
+    "Instagram did not grant publishing permission (instagram_business_content_publish). Your existing connection was preserved.",
   facebook_exchange_failed:
     "We couldn't complete Facebook Page authentication with Meta. Please try again.",
   instagram_exchange_failed:
@@ -49,6 +51,7 @@ const SUCCESS_MESSAGES: Record<string, string> = {
   facebook: "Facebook Page verified and connected to your business.",
   facebook_publish: "Facebook Page publishing permission verified and enabled.",
   instagram: "Instagram Professional account verified and connected to your business.",
+  instagram_publish: "Instagram publishing permission verified and enabled.",
 };
 
 function formatShortDate(date: Date | null): string | null {
@@ -176,6 +179,8 @@ export async function AccountsView({
       lastVerifiedAt: account.lastVerifiedAt,
       scopes: account.scopes,
       pageTasks: account.pageTasks,
+      accountType: account.accountType,
+      tokenExpiresAt: account.tokenExpiresAt,
     });
 
     return {
@@ -270,6 +275,8 @@ export async function AccountsView({
                 lastVerifiedAt: a.lastVerifiedAt,
                 scopes: a.scopes,
                 pageTasks: a.pageTasks,
+                accountType: a.accountType,
+                tokenExpiresAt: a.tokenExpiresAt,
               }).state === "ready_for_publishing",
           );
 

@@ -4,13 +4,51 @@ import { getInstagramOAuthConfig } from "@/config/env";
 import { MetaApiError, MetaTokenInvalidError } from "./facebook-oauth";
 
 /**
- * Official Instagram API with Instagram Login scope for reading verified
- * Business and Creator profile metadata. No publishing, messaging, or comment
- * scopes are requested during account connection.
+ * Official Instagram API with Instagram Login scopes.
+ * - `INSTAGRAM_SCOPES`: minimal read-only profile verification scope.
+ * - `INSTAGRAM_PUBLISH_SCOPES`: read profile + single-image feed publishing.
+ *
+ * Older `business_content_publish` is deprecated and must not be used.
  */
 export const INSTAGRAM_SCOPES = ["instagram_business_basic"] as const;
+export const INSTAGRAM_PUBLISH_REQUIRED_SCOPE = "instagram_business_content_publish" as const;
+export const INSTAGRAM_PUBLISH_SCOPES = [
+  "instagram_business_basic",
+  "instagram_business_content_publish",
+] as const;
 
-const ALLOWED_PROFESSIONAL_ACCOUNT_TYPES = new Set(["BUSINESS", "MEDIA_CREATOR", "CREATOR"]);
+export const ALLOWED_INSTAGRAM_PROFESSIONAL_ACCOUNT_TYPES = [
+  "BUSINESS",
+  "MEDIA_CREATOR",
+  "CREATOR",
+] as const;
+
+const ALLOWED_PROFESSIONAL_ACCOUNT_TYPES = new Set<string>(
+  ALLOWED_INSTAGRAM_PROFESSIONAL_ACCOUNT_TYPES,
+);
+
+/**
+ * Checks whether a connected Instagram account holds both a verified
+ * Professional account type (Business or Creator) and the explicitly granted
+ * `instagram_business_content_publish` scope. Never assumes scope was granted.
+ */
+export function hasInstagramPublishCapability(input: {
+  scopes: readonly string[];
+  accountType?: string | null;
+}): {
+  eligible: boolean;
+  missingScope: boolean;
+  invalidAccountType: boolean;
+} {
+  const missingScope = !input.scopes.includes(INSTAGRAM_PUBLISH_REQUIRED_SCOPE);
+  const normalizedType = (input.accountType ?? "").trim().toUpperCase();
+  const invalidAccountType = !ALLOWED_PROFESSIONAL_ACCOUNT_TYPES.has(normalizedType);
+  return {
+    eligible: !missingScope && !invalidAccountType,
+    missingScope,
+    invalidAccountType,
+  };
+}
 
 export class UnsupportedInstagramAccountTypeError extends Error {
   constructor() {
@@ -77,13 +115,17 @@ async function parseIgJson(res: Response, fallbackMessage: string): Promise<unkn
   return body;
 }
 
-export function buildInstagramAuthorizeUrl(input: { state: string }): string {
+export function buildInstagramAuthorizeUrl(input: {
+  state: string;
+  includePublishScope?: boolean;
+}): string {
   const config = getInstagramOAuthConfig();
+  const scopes = input.includePublishScope === false ? INSTAGRAM_SCOPES : INSTAGRAM_PUBLISH_SCOPES;
   const url = new URL("https://www.instagram.com/oauth/authorize");
   url.searchParams.set("client_id", config.appId);
   url.searchParams.set("redirect_uri", config.redirectUri);
   url.searchParams.set("response_type", "code");
-  url.searchParams.set("scope", INSTAGRAM_SCOPES.join(","));
+  url.searchParams.set("scope", scopes.join(","));
   url.searchParams.set("state", input.state);
   url.searchParams.set("enable_fb_login", "0");
   url.searchParams.set("force_authentication", "1");
@@ -118,6 +160,7 @@ export async function exchangeInstagramCodeForLongLivedToken(
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: body.toString(),
     cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
   });
   const shortJson = await parseIgJson(shortRes, "Failed to exchange Instagram authorization code.");
   const shortParsed = shortTokenResponseSchema.safeParse(shortJson);
@@ -125,22 +168,28 @@ export async function exchangeInstagramCodeForLongLivedToken(
     throw new MetaApiError("Unexpected Instagram short-lived token response.");
   }
 
+  // Never assume publishing permission was granted if Meta omits `permissions`.
   const rawPermissions = shortParsed.data.permissions;
-  const grantedScopes = Array.isArray(rawPermissions)
-    ? rawPermissions
+  const parsedScopes = Array.isArray(rawPermissions)
+    ? rawPermissions.map((s) => s.trim()).filter(Boolean)
     : typeof rawPermissions === "string"
       ? rawPermissions
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean)
       : [...INSTAGRAM_SCOPES];
+  const grantedScopes = [...new Set(parsedScopes)];
 
   const longUrl = new URL("https://graph.instagram.com/access_token");
   longUrl.searchParams.set("grant_type", "ig_exchange_token");
   longUrl.searchParams.set("client_secret", config.appSecret);
   longUrl.searchParams.set("access_token", shortParsed.data.access_token);
 
-  const longRes = await fetchImpl(longUrl, { method: "GET", cache: "no-store" });
+  const longRes = await fetchImpl(longUrl, {
+    method: "GET",
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
+  });
   const longJson = await parseIgJson(longRes, "Failed to exchange Instagram long-lived token.");
   const longParsed = longTokenResponseSchema.safeParse(longJson);
   if (!longParsed.success) {

@@ -96,6 +96,8 @@ export type PlatformPublishAuthAccount = {
   lastVerifiedAt: Date | null;
   scopes: readonly string[];
   pageTasks: readonly string[];
+  accountType?: string | null;
+  tokenExpiresAt?: Date | null;
 };
 
 export type PlatformPublishAuthEvaluation = {
@@ -115,6 +117,9 @@ export type PlatformPublishMediaRef = {
   name: string;
   type: PlatformMediaType;
   mimeType: string;
+  bytes?: number;
+  width?: number | null;
+  height?: number | null;
 };
 
 export type PlatformMediaReader = (media: {
@@ -122,6 +127,13 @@ export type PlatformMediaReader = (media: {
   organizationId: string;
   url: string;
 }) => Promise<{ buffer: Buffer }>;
+
+export type PlatformDerivativeUploader = (input: {
+  organizationId: string;
+  buffer: Buffer;
+  mimeType: "image/jpeg";
+  extension: "jpg";
+}) => Promise<{ url: string; cleanup: () => Promise<void> }>;
 
 export type PlatformPublishExecuteInput = {
   organizationId: string;
@@ -132,6 +144,8 @@ export type PlatformPublishExecuteInput = {
   readMedia: PlatformMediaReader;
   fetchImpl: typeof fetch;
   onBeforeDispatch?: () => Promise<void>;
+  uploadPublishDerivative?: PlatformDerivativeUploader;
+  sleep?: (ms: number) => Promise<void>;
 };
 
 export type PlatformPublishExecuteResult = {
@@ -194,6 +208,11 @@ export interface PlatformIntegration {
       name: string;
       type: PlatformMediaType;
       mimeType: string;
+      publicId?: string;
+      url?: string;
+      bytes?: number;
+      width?: number | null;
+      height?: number | null;
     }[];
   }): unknown;
   publish(input: PlatformPublishExecuteInput): Promise<PlatformPublishExecuteResult>;

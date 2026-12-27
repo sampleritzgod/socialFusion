@@ -15,7 +15,7 @@ flowchart LR
   N --> S[Domain Services<br/>auth, workspace, social-accounts, media, posts, approvals, publishing]
   S --> REG[Platform Registry<br/>src/services/platforms/registry.ts]
   REG --> FB[facebook.ts<br/>OAuth + Verify + Graph Publish]
-  REG --> IG[instagram.ts<br/>OAuth + Verify only]
+  REG --> IG[instagram.ts<br/>OAuth + Verify + Single-Image Feed Publish]
   REG --> PL[planned-adapter.ts<br/>LinkedIn, YouTube, X — fail closed]
   O --> E[AES-256-GCM Encryption<br/>src/lib/crypto/token-encryption.ts]
   S --> E
@@ -28,7 +28,7 @@ flowchart LR
 - **Application authentication (Auth.js v5 JWT):** Email/password Credentials (`bcryptjs` cost 12) + Google OAuth (`AuthAccount`), both resolving strictly to persistent PostgreSQL `User.id`. Automatic email-based linking is disabled; authenticated users link Google via an HMAC-signed `HttpOnly` cookie.
 - **Workspace social account integrations (official Meta OAuth — NOT Auth.js):**
   - **Facebook Pages:** `dialog/oauth` (default read-only `pages_show_list`, `pages_read_engagement`; explicit `?intent=publish_upgrade` adds `pages_manage_posts` with `auth_type=rerequest`, PKCE S256) → long-lived user token → `/me/accounts` (with `tasks`) → encrypted pending Page selection → `GET /{version}/{pageId}` verification.
-  - **Instagram Professional (Business/Creator):** `instagram_business_basic` → 60-day token exchange/refresh → `graph.instagram.com/{version}/me` verification (personal accounts rejected). Live publishing is **not** implemented and fails closed.
+  - **Instagram Professional (Business/Creator):** Official Instagram API with Instagram Login (`enable_fb_login=0`, `instagram_business_basic` + `instagram_business_content_publish`, `?intent=publish_upgrade` without overwriting accounts on denial, omitted `permissions` never assumes publish scope) → 60-day token exchange/refresh → `graph.instagram.com/{version}/me` verification (personal accounts rejected). **Stage 7 single-image feed publishing** (`src/services/publishing/instagram-publisher.ts`): HTTPS/Cloudinary fail-closed guard, Sharp PNG/WebP → JPEG temporary derivative conversion (original preserved, derivative cleaned up in `finally`), `content_publishing_limit` preflight, `POST /{ig-user-id}/media`, bounded container polling (`IN_PROGRESS`, `FINISHED`, `ERROR`, `EXPIRED`, `PUBLISHED`), `onBeforeDispatch` fencing strictly before `media_publish`, best-effort permalink lookup, and full reuse of the Stage 5/6 engine.
   - **Planned platforms (`LINKEDIN`, `YOUTUBE`, `X`):** fail-closed adapters via `createPlannedPlatformIntegration()` — never persist connections, never publish, and never expose fake actions.
   - **Encryption at rest:** `src/lib/crypto/token-encryption.ts` uses AES-256-GCM (`TOKEN_ENCRYPTION_KEY`, random 12-byte IV, 16-byte tag, `v1:` envelope, `organizationId:platform` AAD). Token columns are excluded from client DTOs and default selects.
 
@@ -53,8 +53,8 @@ flowchart LR
   - **TX 2 (finalize + evidence preservation):** Runs in its own `try/catch` separate from `integration.publish`. If TX2 fails after Meta returned `platformPostId`, aborts undispatched sibling targets, logs sanitized metadata only, attempts single-row fallback preserving `platformPostId`/`platformPostUrl`/`responseMeta` on `UNCERTAIN / PERSISTENCE_FAILED` (throwing `PublishPersistenceError` `500` if fallback also fails). On success, marks `PublishIdempotencyRecord` `COMPLETED` and recomputes parent `Post.status` (`PUBLISHED`, `PUBLISHING`, `PARTIALLY_FAILED`, or `FAILED`, with `PUBLISHING` taking precedence over `PARTIALLY_FAILED`).
 
 ### Not Implemented Yet
-- Automatic scheduling / durable background workers (`scheduledAt` stays `null`; `Post.plannedFor` is editorial only)
-- Instagram live publishing
+- Reliable scheduling / durable background workers (**Stage 8**; `scheduledAt` stays `null`; `Post.plannedFor` is editorial only)
+- Instagram Reels, Stories, video, and carousel publishing
 - LinkedIn, YouTube, and X integrations
 - Facebook video & multi-image publishing
 - AI image generation, AI background removal, and AI video editing

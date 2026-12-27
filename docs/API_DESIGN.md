@@ -18,8 +18,8 @@ All implemented endpoints enforce session auth (`401`), verified `OrganizationMe
 |---|---|---|---|
 | `GET` | `/api/integrations/facebook/start` | `account:manage` | Starts Facebook Login OAuth (PKCE S256, `OAuthState`). Supports `intent=connect\|reconnect\|publish_upgrade` (`publish_upgrade` requests `pages_manage_posts` with `auth_type=rerequest`). |
 | `GET` | `/api/integrations/facebook/callback` | `account:manage` | Validates state/nonce, exchanges long-lived user token, checks granted scopes (rejects `publish_upgrade` if `pages_manage_posts` denied), stores encrypted Page list for explicit selection (`fb_select=1`). |
-| `GET` | `/api/integrations/instagram/start` | `account:manage` | Starts Instagram API with Instagram Login OAuth (`instagram_business_basic`). |
-| `GET` | `/api/integrations/instagram/callback` | `account:manage` | Validates state, exchanges 60-day token, verifies Business/Creator profile (rejects personal accounts), stores encrypted token. |
+| `GET` | `/api/integrations/instagram/start` | `account:manage` | Starts Instagram API with Instagram Login OAuth (`instagram_business_basic` + `instagram_business_content_publish`, `enable_fb_login=0`). Supports `intent=connect\|reconnect\|publish_upgrade`. |
+| `GET` | `/api/integrations/instagram/callback` | `account:manage` | Validates state, exchanges 60-day token (never assumes publish scope if omitted), rejects denied `publish_upgrade` without overwriting existing account, verifies Business/Creator profile (rejects personal accounts), stores encrypted token. |
 
 ### Media Library
 | Method | Path | Permission | Behavior |
@@ -76,8 +76,8 @@ All implemented endpoints enforce session auth (`401`), verified `OrganizationMe
 > Note: `EDITOR` can edit, submit, and withdraw only posts they authored. `OWNER`/`ADMIN` hold `post:manage`, `post:approve`, `post:publish`, and `media:manage`.
 
 ## 4. Planned / Not Yet Implemented Endpoints
-- **Automatic Scheduling (Stage F2):** `/schedule`, `/unschedule`, background sweeper/worker.
-- **Other Platforms:** Instagram live publishing, LinkedIn, YouTube, X OAuth & publishing.
+- **Reliable Scheduling & Queue Workers (Stage 8):** `/schedule`, `/unschedule`, background sweeper/worker.
+- **Other Platforms:** LinkedIn, YouTube, X OAuth & publishing; Instagram Reels/Stories/video/carousels.
 - **Workspace Management:** Member management, invitations, audit logs, in-app notifications.
 - **Analytics & Webhooks:** External analytics sync, `/api/webhooks/meta`, `/api/webhooks/meta/data-deletion`, `/api/webhooks/cloudinary`.
 - **Rate Limiting:** Auth, upload, and publishing rate limits are not implemented yet.

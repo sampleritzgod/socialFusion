@@ -96,6 +96,8 @@ export const POST_SELECT = {
           status: true,
           scopes: true,
           pageTasks: true,
+          accountType: true,
+          tokenExpiresAt: true,
           lastVerifiedAt: true,
         },
       },
@@ -163,6 +165,8 @@ export function serializePostItem(record: PostRecord): PostItemDTO {
         lastVerifiedAt: target.socialAccount.lastVerifiedAt,
         scopes: target.socialAccount.scopes,
         pageTasks: target.socialAccount.pageTasks,
+        accountType: target.socialAccount.accountType,
+        tokenExpiresAt: target.socialAccount.tokenExpiresAt,
       });
 
       return {
@@ -244,6 +248,7 @@ export async function listEligibleSocialAccounts(
       status: true,
       scopes: true,
       pageTasks: true,
+      tokenExpiresAt: true,
       lastVerifiedAt: true,
     },
     orderBy: [{ platform: "asc" }, { displayName: "asc" }],
@@ -254,6 +259,8 @@ export async function listEligibleSocialAccounts(
       lastVerifiedAt: row.lastVerifiedAt,
       scopes: row.scopes,
       pageTasks: row.pageTasks,
+      accountType: row.accountType,
+      tokenExpiresAt: row.tokenExpiresAt,
     });
     return {
       id: row.id,

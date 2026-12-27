@@ -28,6 +28,7 @@ import {
   PlatformPublishProviderError,
   PlatformPublishValidationError,
   PlatformUnsupportedOperationError,
+  type PlatformDerivativeUploader,
   type PlatformMediaReader,
   type PlatformPublishMediaRef,
 } from "@/services/platforms/types";
@@ -187,6 +188,8 @@ export type TargetEligibilityInput = {
     displayName: string;
     scopes: readonly string[];
     pageTasks: readonly string[];
+    accountType?: string | null;
+    tokenExpiresAt?: Date | null;
     accessTokenEnc: string | null;
     lastVerifiedAt: Date | null;
   };
@@ -263,6 +266,8 @@ export function evaluateTargetPublishEligibility(
       lastVerifiedAt: account.lastVerifiedAt,
       scopes: account.scopes,
       pageTasks: account.pageTasks,
+      accountType: account.accountType,
+      tokenExpiresAt: account.tokenExpiresAt,
     });
     if (!authEval.ready) {
       return {
@@ -605,6 +610,8 @@ export async function publishApprovedPost(
     requestIdempotencyKey?: string;
     fetchImpl?: typeof fetch;
     readMedia?: PublishMediaReader;
+    uploadPublishDerivative?: PlatformDerivativeUploader;
+    sleep?: (ms: number) => Promise<void>;
     now?: Date;
     leaseMs?: number;
   } = {},
@@ -666,6 +673,8 @@ export async function publishApprovedPost(
                     displayName: true,
                     scopes: true,
                     pageTasks: true,
+                    accountType: true,
+                    tokenExpiresAt: true,
                     accessTokenEnc: true,
                     lastVerifiedAt: true,
                   },
@@ -682,6 +691,9 @@ export async function publishApprovedPost(
                 name: true,
                 type: true,
                 mimeType: true,
+                bytes: true,
+                width: true,
+                height: true,
               },
             },
           },
@@ -996,6 +1008,8 @@ export async function publishApprovedPost(
         media: postMedia,
         readMedia,
         fetchImpl,
+        uploadPublishDerivative: options.uploadPublishDerivative,
+        sleep: options.sleep,
         onBeforeDispatch: async () => {
           let markRes: { count: number };
           try {

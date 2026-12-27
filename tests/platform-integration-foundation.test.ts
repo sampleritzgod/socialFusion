@@ -92,7 +92,7 @@ describe("Platform-agnostic integration registry & capability metadata", () => {
       availability: "planned_unavailable",
       connectImplemented: true,
       verifyImplemented: true,
-      publishImplemented: false,
+      publishImplemented: true,
       analyticsImplemented: false,
     });
     for (const planned of ["LINKEDIN", "YOUTUBE", "X"] as const) {
@@ -151,18 +151,93 @@ describe("Platform-agnostic integration registry & capability metadata", () => {
       upgradePath: null,
     });
 
+    // Without Instagram OAuth env vars configured, Instagram fails closed as unavailable.
+    delete process.env.META_INSTAGRAM_APP_ID;
+    delete process.env.META_INSTAGRAM_APP_SECRET;
+    delete process.env.META_INSTAGRAM_REDIRECT_URI;
+    expect(
+      instagram.evaluatePublishAuth({
+        status: "ACTIVE",
+        lastVerifiedAt: now,
+        scopes: ["instagram_business_basic", "instagram_business_content_publish"],
+        pageTasks: [],
+        accountType: "BUSINESS",
+      }),
+    ).toMatchObject({
+      ready: false,
+      state: "planned_unavailable",
+      canUpgrade: false,
+      upgradePath: null,
+    });
+
+    // Once Instagram OAuth + encryption key are configured, capability depends on accountType, expiry, and granted scope.
+    process.env.TOKEN_ENCRYPTION_KEY = VALID_KEY;
+    process.env.META_INSTAGRAM_APP_ID = "ig-123";
+    process.env.META_INSTAGRAM_APP_SECRET = "ig-secret";
+    process.env.META_INSTAGRAM_REDIRECT_URI =
+      "http://localhost:3000/api/integrations/instagram/callback";
+
     expect(
       instagram.evaluatePublishAuth({
         status: "ACTIVE",
         lastVerifiedAt: now,
         scopes: ["instagram_business_basic"],
         pageTasks: [],
+        accountType: "BUSINESS",
       }),
     ).toMatchObject({
       ready: false,
       state: "connected_not_authorized_for_publishing",
+      label: "Publishing permission missing",
+      canUpgrade: true,
+      upgradePath: "/api/integrations/instagram/start?intent=publish_upgrade",
+    });
+
+    expect(
+      instagram.evaluatePublishAuth({
+        status: "ACTIVE",
+        lastVerifiedAt: now,
+        scopes: ["instagram_business_basic", "instagram_business_content_publish"],
+        pageTasks: [],
+        accountType: "PERSONAL",
+      }),
+    ).toMatchObject({
+      ready: false,
+      state: "connected_not_authorized_for_publishing",
+      label: "Professional account required",
       canUpgrade: false,
-      upgradePath: null,
+    });
+
+    expect(
+      instagram.evaluatePublishAuth({
+        status: "ACTIVE",
+        lastVerifiedAt: now,
+        scopes: ["instagram_business_basic", "instagram_business_content_publish"],
+        pageTasks: [],
+        accountType: "BUSINESS",
+        tokenExpiresAt: new Date(Date.now() - 1000),
+      }),
+    ).toMatchObject({
+      ready: false,
+      state: "connected_not_authorized_for_publishing",
+      label: "Reconnect required",
+      canUpgrade: false,
+    });
+
+    expect(
+      instagram.evaluatePublishAuth({
+        status: "ACTIVE",
+        lastVerifiedAt: now,
+        scopes: ["instagram_business_basic", "instagram_business_content_publish"],
+        pageTasks: [],
+        accountType: "BUSINESS",
+        tokenExpiresAt: new Date(Date.now() + 60_000),
+      }),
+    ).toMatchObject({
+      ready: true,
+      state: "ready_for_publishing",
+      label: "Ready to publish",
+      canUpgrade: false,
     });
 
     for (const planned of ["LINKEDIN", "YOUTUBE", "X"] as const) {
@@ -233,7 +308,7 @@ describe("Fail-closed safety for unsupported platforms & operations", () => {
   });
 
   it("fails safely on unsupported publishing and analytics across adapters", async () => {
-    for (const platform of ["INSTAGRAM", "LINKEDIN", "YOUTUBE", "X"] as const) {
+    for (const platform of ["LINKEDIN", "YOUTUBE", "X"] as const) {
       const adapter = getPlatformIntegration(platform);
       expect(() =>
         adapter.validatePublishPayload({ effectiveCaption: "Hello", media: [] }),
@@ -273,19 +348,19 @@ describe("Fail-closed safety for unsupported platforms & operations", () => {
           status: "APPROVED",
           targets: [
             {
-              id: "t_ig",
-              socialAccountId: "acc_ig",
+              id: "t_li",
+              socialAccountId: "acc_li",
               contentOverride: null,
               status: "QUEUED",
               publishAttempts: [],
               socialAccount: {
-                id: "acc_ig",
-                platform: "INSTAGRAM",
+                id: "acc_li",
+                platform: "LINKEDIN",
                 mode: "LIVE",
                 status: "ACTIVE",
-                platformAccountId: "ig_1",
-                displayName: "IG Account",
-                scopes: ["instagram_business_basic"],
+                platformAccountId: "li_1",
+                displayName: "LinkedIn Account",
+                scopes: [],
                 pageTasks: [],
                 accessTokenEnc: "v1:enc",
                 lastVerifiedAt: new Date(),
@@ -416,13 +491,13 @@ describe("Fail-closed safety for unsupported platforms & operations", () => {
         },
       },
       {
-        id: "t_ig",
-        socialAccountId: "acc_ig",
+        id: "t_li",
+        socialAccountId: "acc_li",
         contentOverride: null,
         status: "FAILED",
         publishAttempts: [
           {
-            id: "att_ig_1",
+            id: "att_li_1",
             attemptNumber: 1,
             status: "FAILED",
             retryClass: "PERMANENT",
@@ -431,13 +506,13 @@ describe("Fail-closed safety for unsupported platforms & operations", () => {
           },
         ],
         socialAccount: {
-          id: "acc_ig",
-          platform: "INSTAGRAM",
+          id: "acc_li",
+          platform: "LINKEDIN",
           mode: "LIVE",
           status: "ACTIVE",
-          platformAccountId: "ig_1",
-          displayName: "IG Account",
-          scopes: ["instagram_business_basic"],
+          platformAccountId: "li_1",
+          displayName: "LinkedIn Account",
+          scopes: [],
           pageTasks: [],
           accessTokenEnc: enc.ciphertext,
           lastVerifiedAt: new Date(),
