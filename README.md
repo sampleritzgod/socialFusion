@@ -96,6 +96,7 @@ npx prisma migrate status         # confirms "Database schema is up to date!"
 | Command | Purpose |
 |---|---|
 | `npm run dev` | Start dev server on `http://localhost:3000` |
+| `npm run tunnel:dev` | Expose local port `3000` via a temporary Cloudflare Quick Tunnel (see [docs/LOCAL_CLOUDFLARE_TUNNEL.md](docs/LOCAL_CLOUDFLARE_TUNNEL.md)) |
 | `npm run build` / `npm start` | Production build / serve |
 | `npm run lint` | ESLint |
 | `npm run typecheck` | `tsc --noEmit` |

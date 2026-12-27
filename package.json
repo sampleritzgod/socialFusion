@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "tunnel:dev": "bash scripts/dev-cloudflare-tunnel.sh",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
