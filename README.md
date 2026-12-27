@@ -78,7 +78,8 @@ npm install                       # installs dependencies and runs `prisma gener
 cp .env.example .env              # configure DATABASE_URL, AUTH_SECRET, OAuth/Cloudinary keys
 ```
 Key environment variables in `.env`:
-- `DATABASE_URL` — Neon pooled PostgreSQL connection string (`sslmode=require`)
+- `DATABASE_URL` — Neon pooled PostgreSQL connection string (`-pooler` hostname, `sslmode=require`) used by application runtime (`src/lib/db.ts`)
+- `DATABASE_URL_UNPOOLED` — Neon direct (unpooled, no `-pooler`) PostgreSQL connection string (`sslmode=require`) used by Prisma CLI migrations (`prisma.config.ts`)
 - `AUTH_SECRET` — generate with `npx auth secret` (or `openssl rand -base64 32`)
 - `TOKEN_ENCRYPTION_KEY` — 32-byte base64 AES-256-GCM key for social OAuth credentials
 - `DEMO_MODE_ALLOWED` — defaults to `"true"` (historical schema compatibility; Demo account UI removed)
