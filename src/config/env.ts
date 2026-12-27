@@ -10,6 +10,9 @@ import { z } from "zod";
  */
 const serverSchema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+  // Prisma Postgres on Vercel provides a pooled URL for application traffic.
+  // Prisma CLI migrations continue to use the direct DATABASE_URL.
+  DATABASE_URL_POOLED: z.string().min(1).optional(),
   AUTH_SECRET: z.string().min(16, "AUTH_SECRET must be at least 16 characters"),
   AUTH_GOOGLE_ID: z.string().optional(),
   AUTH_GOOGLE_SECRET: z.string().optional(),
@@ -19,7 +22,7 @@ const serverSchema = z.object({
   META_INSTAGRAM_APP_SECRET: z.string().optional(),
   META_GRAPH_API_VERSION: z
     .string()
-    .regex(/^v\d+\.\d+$/, "META_GRAPH_API_VERSION must match format vXX.Y")
+    .regex(/^v\\d+\\.\\d+$/, "META_GRAPH_API_VERSION must match format vXX.Y")
     .default("v25.0"),
   META_FACEBOOK_REDIRECT_URI: z.string().url().optional(),
   META_INSTAGRAM_REDIRECT_URI: z.string().url().optional(),
@@ -32,7 +35,7 @@ const serverSchema = z.object({
 
 export type ServerEnv = z.infer<typeof serverSchema>;
 
-const graphApiVersionSchema = z.string().regex(/^v\d+\.\d+$/);
+const graphApiVersionSchema = z.string().regex(/^v\\d+\\.\\d+$/);
 const httpUrlSchema = z.string().url().refine((value) => {
   try {
     const parsed = new URL(value);
