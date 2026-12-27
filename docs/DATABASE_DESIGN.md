@@ -1,7 +1,7 @@
 # SocialFusion — Database Design
 
-**Status:** Aligned v0.5 (26 Dec 2026) · **Database:** PostgreSQL 16 (Neon dev DB / Docker local test DB) · **ORM:** Prisma 7.10.1 (`@prisma/adapter-pg`).  
-**Source of truth:** [prisma/schema.prisma](../prisma/schema.prisma) and 5 committed migrations:
+**Status:** Aligned v0.5 (27 Dec 2026) · **Database:** PostgreSQL 16 (Neon dev DB / Docker local test DB) · **ORM:** Prisma 7.10.1 (`@prisma/adapter-pg`).  
+**Source of truth:** [prisma/schema.prisma](../prisma/schema.prisma) and 8 committed migrations:
 1. [20261207000000_init](../prisma/migrations/20261207000000_init/migration.sql)
 2. [20261221000000_enforce_media_post_same_org](../prisma/migrations/20261221000000_enforce_media_post_same_org/migration.sql)
 3. [20261223000000_add_auth_accounts_oauth_state_and_account_metadata](../prisma/migrations/20261223000000_add_auth_accounts_oauth_state_and_account_metadata/migration.sql)
@@ -9,12 +9,13 @@
 5. [20261224010000_stage_f1_facebook_publishing](../prisma/migrations/20261224010000_stage_f1_facebook_publishing/migration.sql)
 6. [20261226010000_stage_3_ai_content_intelligence](../prisma/migrations/20261226010000_stage_3_ai_content_intelligence/migration.sql)
 7. [20261227010000_stage_4_media_adaptation](../prisma/migrations/20261227010000_stage_4_media_adaptation/migration.sql)
+8. [20261227020000_stage_5_publishing_engine_hardening](../prisma/migrations/20261227020000_stage_5_publishing_engine_hardening/migration.sql)
 
-All 7 migrations are confirmed applied and up to date on the configured Neon dev database (`neondb`, verified via `npx prisma migrate status` using `DATABASE_URL_UNPOOLED`).
+All 8 migrations are confirmed applied and up to date on the configured Neon dev database (`neondb`, verified via `npx prisma migrate status` using `DATABASE_URL_UNPOOLED`).
 
 ## 1. Current Implemented Schema (`prisma/schema.prisma`)
 
-### Entity Relationship Diagram (12 Implemented Models)
+### Entity Relationship Diagram (16 Implemented Models)
 ```mermaid
 erDiagram
   User ||--o{ OrganizationMember : joins
@@ -42,7 +43,7 @@ erDiagram
   SocialAccount ||--o{ AnalyticsSnapshot : measures
 ```
 
-### Enums (10 Implemented)
+### Enums (12 Implemented)
 | Enum | Values |
 |---|---|
 | `OrgRole` | `OWNER`, `ADMIN`, `EDITOR`, `VIEWER` (`Approver` is the `post:approve` capability on `OWNER`/`ADMIN`) |
@@ -55,9 +56,10 @@ erDiagram
 | `ApprovalDecision` | `PENDING`, `APPROVED`, `REJECTED` |
 | `PublishAttemptStatus` | `CLAIMED`, `SUCCEEDED`, `FAILED`, `UNCERTAIN` |
 | `PublishRetryClass` | `NONE`, `TRANSIENT`, `RATE_LIMITED`, `AUTH_REQUIRED`, `PERMANENT`, `UNCERTAIN` |
+| `PublishIdempotencyStatus` | `IN_PROGRESS`, `COMPLETED` |
 | `AiRequestStatus` | `RESERVED`, `SUCCEEDED`, `FAILED` |
 
-### Models (12 Implemented + Implicit Join Table `_MediaToPost`)
+### Models (16 Implemented + Implicit Join Table `_MediaToPost`)
 IDs use `cuid()` strings (`TEXT`). Timestamps use `TIMESTAMP(3)` (UTC).
 
 1. **`User`** — `id`, `email` (`@unique`, normalized lowercase), `name?`, `image?`, `passwordHash?` (`bcryptjs` cost 12), `emailVerified?`, `createdAt`, `updatedAt`.
@@ -73,9 +75,11 @@ IDs use `cuid()` strings (`TEXT`). Timestamps use `TIMESTAMP(3)` (UTC).
 8. **`PostTarget`** — `id`, `organizationId`, `postId`, `socialAccountId`, `contentOverride?`, `status` (`PostTargetStatus`, default `QUEUED`), `platformPostId?`, `platformPostUrl?`, `publishedAt?`, `errorMessage?`, `attemptCount` (`Int`, default `0`), `createdAt`, `updatedAt`.
    - Composite FKs: `(organizationId, postId) → Post(organizationId, id)` (`ON DELETE CASCADE`) and `(organizationId, socialAccountId) → SocialAccount(organizationId, id)` (`ON DELETE RESTRICT`).
    - Unique `(postId, socialAccountId)` and **`(organizationId, id)`** (added in Stage F1 for `PublishAttempt` composite FK).
-9. **`PublishAttempt`** *(added in `20261224010000_stage_f1_facebook_publishing`)* — `id`, `organizationId`, `postId`, `postTargetId`, `attemptNumber`, `idempotencyKey` (`@unique`), `status` (`PublishAttemptStatus`, default `CLAIMED`), `retryClass` (`PublishRetryClass`, default `NONE`), `providerErrorCode?`, `errorMessage?`, `platformPostId?`, `platformPostUrl?`, `responseMeta` (`Json?`), `startedAt`, `finishedAt?`.
+9. **`PublishAttempt`** *(added in `20261224010000_stage_f1_facebook_publishing`, extended in `20261227020000_stage_5_publishing_engine_hardening`)* — `id`, `organizationId`, `postId`, `postTargetId`, `attemptNumber`, `idempotencyKey` (`@unique`), `requestIdempotencyKey?`, `status` (`PublishAttemptStatus`, default `CLAIMED`), `retryClass` (`PublishRetryClass`, default `NONE`), `providerErrorCode?`, `errorMessage?`, `platformPostId?`, `platformPostUrl?`, `responseMeta` (`Json?`), `dispatchedAt?` (fencing timestamp set strictly before provider HTTP call), `leaseExpiresAt?` (claim expiry for stale claim recovery), `startedAt`, `finishedAt?`.
    - Organization-scoped FKs: `organizationId → Organization(id)`, `(organizationId, postId) → Post(organizationId, id)`, `(organizationId, postTargetId) → PostTarget(organizationId, id)` (`ON DELETE CASCADE`).
-   - Unique `(postTargetId, attemptNumber)` and `idempotencyKey`; indexes `(organizationId, postId)` and `(organizationId, postTargetId, startedAt)`.
+   - Unique `(postTargetId, attemptNumber)` and `idempotencyKey`; indexes `(organizationId, postId)`, `(organizationId, postTargetId, startedAt)`, `(organizationId, status, leaseExpiresAt)`, `(organizationId, requestIdempotencyKey)`.
+16. **`PublishIdempotencyRecord`** *(added in `20261227020000_stage_5_publishing_engine_hardening`)* — `id`, `organizationId`, `postId`, `idempotencyKey`, `payloadHash` (SHA-256 of canonical post/media/targets payload), `status` (`PublishIdempotencyStatus`: `IN_PROGRESS` | `COMPLETED`), `createdAt`, `updatedAt`, `completedAt?`.
+    - Unique `(organizationId, idempotencyKey)`; composite FK `(organizationId, postId) → Post(organizationId, id)` (`ON DELETE CASCADE`); index `(organizationId, postId)`.
 10. **`Media`** — `id`, `organizationId`, `uploadedById?`, `sourceMediaId?` (self-FK `ON DELETE SET NULL`, added in Stage 4), `aspectPreset?` (`original`..`wide`, added in Stage 4), `publicId` (`@unique`), `url`, `type` (`MediaType`), `mimeType`, `bytes`, `width?`, `height?`, `durationSec?`, `name`, `tags` (`String[]`), `createdAt`.
     - Unique `(organizationId, id)`; index `(organizationId, sourceMediaId)`.
     - Guarded by PostgreSQL triggers `enforce_media_post_same_org_trigger` (on `_MediaToPost`) and `enforce_media_source_same_org_trigger` (on `Media`, blocking self-references and cross-org `sourceMediaId`).
@@ -88,8 +92,8 @@ IDs use `cuid()` strings (`TEXT`). Timestamps use `TIMESTAMP(3)` (UTC).
 15. **`AiUsageLog`** *(added in `20261226010000_stage_3_ai_content_intelligence`)* — metadata-only log (`id`, `organizationId`, `userId`, `provider`, `model`, `usageDate`, `status`, `inputTokens?`, `outputTokens?`, `errorCode?`, `createdAt`, `finishedAt?`). Never stores prompts or AI response text. Indexes `(organizationId, usageDate)`, `(organizationId, createdAt)`, `(userId)`.
 
 ### Schema & Migration Agreement Check (27 Dec 2026)
-- `prisma/schema.prisma` matches `20261224010000_stage_f1_facebook_publishing/migration.sql`, `20261226010000_stage_3_ai_content_intelligence/migration.sql`, and `20261227010000_stage_4_media_adaptation/migration.sql`.
-- `npx prisma migrate status` against Neon `neondb` (via `DATABASE_URL_UNPOOLED`): **7 migrations found, "Database schema is up to date!"**
+- `prisma/schema.prisma` matches `20261224010000_stage_f1_facebook_publishing/migration.sql`, `20261226010000_stage_3_ai_content_intelligence/migration.sql`, `20261227010000_stage_4_media_adaptation/migration.sql`, and `20261227020000_stage_5_publishing_engine_hardening/migration.sql`.
+- `npx prisma migrate status` against Neon `neondb` (via `DATABASE_URL_UNPOOLED`): **8 migrations found, "Database schema is up to date!"**
 
 ## 2. Planned Future Schema Additions (Not Implemented Yet)
 | Planned Addition | Purpose | Target Phase |

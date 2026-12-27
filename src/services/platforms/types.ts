@@ -131,6 +131,7 @@ export type PlatformPublishExecuteInput = {
   media: readonly PlatformPublishMediaRef[];
   readMedia: PlatformMediaReader;
   fetchImpl: typeof fetch;
+  onBeforeDispatch?: () => Promise<void>;
 };
 
 export type PlatformPublishExecuteResult = {

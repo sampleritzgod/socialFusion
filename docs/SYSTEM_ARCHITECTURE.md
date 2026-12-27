@@ -46,10 +46,11 @@ flowchart LR
   - `src/services/ai/brand-voice-service.ts`: one `BrandVoice` record per organization (`OWNER`/`ADMIN` `brand_voice:manage` write, workspace `read`).
   - `src/services/ai/caption-service.ts`: DB-resolved active `LIVE` account platforms only (never trusts client platform names or sends OAuth tokens), atomic `AiDailyQuota` reservation (`updateMany` with `lt: dailyRequestLimit`), and metadata-only `AiUsageLog` (never stores prompt/response text).
   - UI: compact expandable `BrandVoicePanel` on `/posts` + compact **AI caption assistant** inside `PostComposerDialog` with explicit review/apply (`Apply all`, `Apply original`, `Apply to <Platform>`, `Dismiss`). Fails closed with a clear configuration message when env vars are unset.
-- **Stage F1 — Facebook Live Publishing (`/api/posts/[id]/publish` + `src/services/publishing/`):**
-  - **TX 1 (atomic claim):** Checks `post:publish` (`OWNER`/`ADMIN`), approval prerequisite (`APPROVED | FAILED | PARTIALLY_FAILED`), active account + `pages_manage_posts` + `CREATE_CONTENT`, Stage F1 payload validation (text, link, single image; rejects video, >1 image, unsupported MIME), checks **all** target `PublishAttempt` rows (no truncation) for `CLAIMED` or `UNCERTAIN` attempts, atomically claims parent `Post` + eligible targets (`publishImplemented || QUEUED`, preventing duplicate `UNSUPPORTED_PLATFORM` retries on mixed FB+IG posts), and inserts `PublishAttempt` with deterministic/request-scoped `idempotencyKey`.
-  - **External HTTP (outside DB tx):** Decrypts Page token with `organizationId:FACEBOOK` AAD, posts to `/{pageId}/feed` or `/{pageId}/photos` via official Meta Graph API, fetches real `permalink_url` over HTTPS (returns `null` if unavailable — never fabricated).
-  - **TX 2 (finalize):** Persists real `platformPostId`, `platformPostUrl`, sanitized `responseMeta`, error classification (`AUTH_REQUIRED`, `RATE_LIMITED`, `TRANSIENT`, `PERMANENT`, `UNCERTAIN`), clears dead tokens + marks `REAUTH_REQUIRED` on Meta error `190`, and recomputes parent `Post.status` (`PUBLISHED`, `PARTIALLY_FAILED`, or `FAILED`).
+- **Stage F1 / Stage 5 — Hardened Facebook Live Publishing (`/api/posts/[id]/publish` + `src/services/publishing/`):**
+  - **Phase 0 (`recoverStalePublishClaims`):** Runs in a standalone transaction before TX1. Reclaims expired `CLAIMED` attempts (`leaseExpiresAt <= now` or `startedAt + leaseMs <= now`): provably undispatched (`dispatchedAt === null`) becomes `FAILED / TRANSIENT / ABANDONED_BEFORE_DISPATCH` (safely retryable); dispatched (`dispatchedAt !== null`) becomes `UNCERTAIN / UNCERTAIN / CRASH_AFTER_DISPATCH` (blocks blind retry). Historical `PublishAttempt` rows are never deleted.
+  - **TX 1 (idempotency + eligibility + atomic claim):** Checks `post:publish` (`OWNER`/`ADMIN`), org-scoped `PublishIdempotencyRecord` (matching `COMPLETED` key replays persisted `PostItemDTO`; mismatched `postId`/`payloadHash` throws `409` `PublishIdempotencyConflictError`; `IN_PROGRESS` throws `409`), approval prerequisite (`APPROVED | FAILED | PARTIALLY_FAILED`), explicit per-target `evaluateTargetPublishEligibility` across all 6 `PublishRetryClass` values (`TRANSIENT`, `RATE_LIMITED`, and reconnected `AUTH_REQUIRED` retry; `PUBLISHED`, `PERMANENT`, `NONE`, and `UNCERTAIN` never blindly retry), Stage F1 payload validation, atomic claim of parent `Post` + eligible targets, and `PublishAttempt` creation with `dispatchedAt: null` and `leaseExpiresAt`.
+  - **External HTTP (outside DB tx):** Decrypts Page token with `organizationId:FACEBOOK` AAD, runs `onBeforeDispatch` fencing (`updateMany` setting `dispatchedAt = now` strictly where `status = CLAIMED AND dispatchedAt IS NULL`, outside the network `try/catch`), posts to `/{pageId}/feed` or `/{pageId}/photos` via official Meta Graph API (non-JSON 2xx and 5xx classified `UNCERTAIN`), and fetches real `permalink_url` over HTTPS (returns `null` if unavailable — never fabricated).
+  - **TX 2 (finalize + evidence preservation):** Runs in its own `try/catch` separate from `integration.publish`. If TX2 fails after Meta returned `platformPostId`, aborts undispatched sibling targets, logs sanitized metadata only, attempts single-row fallback preserving `platformPostId`/`platformPostUrl`/`responseMeta` on `UNCERTAIN / PERSISTENCE_FAILED` (throwing `PublishPersistenceError` `500` if fallback also fails). On success, marks `PublishIdempotencyRecord` `COMPLETED` and recomputes parent `Post.status` (`PUBLISHED`, `PUBLISHING`, `PARTIALLY_FAILED`, or `FAILED`, with `PUBLISHING` taking precedence over `PARTIALLY_FAILED`).
 
 ### Not Implemented Yet
 - Automatic scheduling / durable background workers (`scheduledAt` stays `null`; `Post.plannedFor` is editorial only)
@@ -66,7 +67,7 @@ flowchart LR
 | Framework | Next.js 16.4.6 App Router, React 19.3.0, TypeScript strict | Implemented |
 | Styling / UI | Tailwind CSS 4.3.3, Radix/shadcn-style primitives, Lucide, Recharts | Implemented (no charts wired yet) |
 | Forms & Validation | React Hook Form, Zod 4 | Implemented |
-| Database & ORM | Neon PostgreSQL (dev) / Docker PostgreSQL 16 (local test) + Prisma 7.10.1 (`@prisma/adapter-pg`) | Implemented (5 migrations applied on Neon) |
+| Database & ORM | Neon PostgreSQL (dev) / Docker PostgreSQL 16 (local test) + Prisma 7.10.1 (`@prisma/adapter-pg`) | Implemented (8 migrations applied on Neon) |
 | Authentication | Auth.js v5 (`next-auth@5.0.0-beta.32`), Credentials (`bcryptjs` cost 12) + Google OAuth, JWT sessions (7-day `maxAge`) | Implemented |
 | Token Encryption | AES-256-GCM (`src/lib/crypto/token-encryption.ts`) with tenant/platform AAD | Implemented |
 | Media Storage | Cloudinary signed REST API + private local dev `.data/media` fallback | Implemented |
@@ -77,8 +78,8 @@ flowchart LR
 ```text
 Major-Project/
 ├─ prisma/
-│  ├─ schema.prisma              # 12 models, 10 enums
-│  └─ migrations/                # 5 committed migrations
+│  ├─ schema.prisma              # 16 models, 12 enums
+│  └─ migrations/                # 8 committed migrations
 ├─ prisma.config.ts              # Prisma 7 datasource config + local .env loader
 ├─ src/
 │  ├─ app/
@@ -117,7 +118,7 @@ Request flow: **Route Handler / Server Action → Auth/Tenant/Permission Guard (
 | Cross-tenant IDOR | Membership checks in DAL, `organizationId` scoping, composite FKs, `_MediaToPost` trigger | Active |
 | Token theft / replay | AES-256-GCM encryption at rest with `organizationId:platform` AAD; tokens excluded from DTOs/logs; cleared on error `190` & disconnect | Active |
 | OAuth CSRF / replay | Single-use SHA-256 hashed `OAuthState` bound to user + org + PKCE S256 | Active |
-| Duplicate / ambiguous live publish | 2-phase atomic claim, `idempotencyKey` unique constraint, full `CLAIMED`/`UNCERTAIN` check blocking blind retry | Active |
+| Duplicate / ambiguous live publish | Phase 0 lease-based stale-claim recovery, `dispatchedAt` pre-dispatch fencing, org-scoped `PublishIdempotencyRecord` (replay + payload hash check), explicit `retryClass` eligibility, TX2 evidence preservation, non-JSON 2xx `UNCERTAIN` guard | Active |
 | AI provider & prompt safety | Server-only credentials, HTTPS check, `<user_content_data>` untrusted-data fence, DB-resolved platforms, strict Zod output validation, atomic daily quota, metadata-only usage log | Active |
 | Brute force / abuse | Rate limiting on auth, upload, and publish routes | **Planned / Not implemented** |
 | Meta data deletion callbacks | `/api/webhooks/meta/data-deletion` | **Planned (required before public launch)** |

@@ -146,6 +146,7 @@ export const facebookPlatformIntegration: PlatformIntegration = {
           link: payload.link,
           image: imagePayload,
         },
+        onBeforeDispatch: input.onBeforeDispatch,
       },
       input.fetchImpl,
     );

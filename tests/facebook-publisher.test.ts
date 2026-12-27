@@ -225,4 +225,80 @@ describe("Facebook Graph API publishing requests & error classification", () => 
       expect((err as FacebookPublishProviderError).retryClass).toBe("RATE_LIMITED");
     });
   });
+
+  it("calls onBeforeDispatch before fetch, preserves pre-dispatch errors, and marks non-JSON 2xx as UNCERTAIN", async () => {
+    const events: string[] = [];
+    const orderFetch = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async () => {
+        events.push("fetch");
+        return new Response(JSON.stringify({ id: "123_555" }), { status: 200 });
+      })
+      .mockResolvedValueOnce(new Response(JSON.stringify({}), { status: 404 }));
+
+    await publishToFacebookPage(
+      {
+        pageId: "123",
+        pageAccessToken: "page-secret-token",
+        payload: { kind: "text", message: "Ordered", link: null },
+        onBeforeDispatch: async () => {
+          events.push("before");
+        },
+      },
+      orderFetch,
+    );
+    expect(events).toEqual(["before", "fetch"]);
+
+    // Missing photo throws validation error before onBeforeDispatch is called.
+    const hookSpy = vi.fn().mockResolvedValue(undefined);
+    await expect(
+      publishToFacebookPage(
+        {
+          pageId: "123",
+          pageAccessToken: "page-secret-token",
+          payload: { kind: "photo", message: "Oops", link: null },
+          onBeforeDispatch: hookSpy,
+        },
+        orderFetch,
+      ),
+    ).rejects.toBeInstanceOf(FacebookPublishValidationError);
+    expect(hookSpy).not.toHaveBeenCalled();
+
+    // Error thrown by onBeforeDispatch propagates untouched (not misclassified as UNCERTAIN).
+    const preErr = new Error("pre-dispatch db failure");
+    const untouchedFetch = vi.fn<typeof fetch>();
+    await expect(
+      publishToFacebookPage(
+        {
+          pageId: "123",
+          pageAccessToken: "page-secret-token",
+          payload: { kind: "text", message: "Hi", link: null },
+          onBeforeDispatch: async () => {
+            throw preErr;
+          },
+        },
+        untouchedFetch,
+      ),
+    ).rejects.toBe(preErr);
+    expect(untouchedFetch).not.toHaveBeenCalled();
+
+    // Non-JSON HTTP 200 response may have published on Meta -> UNCERTAIN.
+    const truncated200Fetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response("<html>truncated", { status: 200 }),
+    );
+    await expect(
+      publishToFacebookPage(
+        {
+          pageId: "123",
+          pageAccessToken: "page-secret-token",
+          payload: { kind: "text", message: "Hi", link: null },
+        },
+        truncated200Fetch,
+      ),
+    ).rejects.toMatchObject({
+      name: FacebookPublishProviderError.name,
+      retryClass: "UNCERTAIN",
+      isUncertain: true,
+    });
+  });
 });

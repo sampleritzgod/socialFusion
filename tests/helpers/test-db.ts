@@ -54,6 +54,7 @@ export async function cleanTestDb(db: PrismaClient): Promise<void> {
   await db.aiDailyQuota.deleteMany();
   await db.brandVoice.deleteMany();
   await db.approval.deleteMany();
+  await db.publishIdempotencyRecord.deleteMany();
   await db.publishAttempt.deleteMany();
   await db.postTarget.deleteMany();
   await db.media.deleteMany();

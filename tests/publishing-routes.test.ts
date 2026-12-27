@@ -32,6 +32,8 @@ import { FacebookPublishValidationError } from "@/services/publishing/facebook-p
 import {
   PublishCapabilityError,
   PublishConflictError,
+  PublishIdempotencyConflictError,
+  PublishPersistenceError,
   PublishPreconditionError,
   PublishUncertainOutcomeError,
 } from "@/services/publishing/publish-service";
@@ -100,6 +102,31 @@ describe("POST /api/posts/[id]/publish route handler", () => {
     expect(
       (await publishPost(new NextRequest("http://localhost:3000/api/posts/p_1/publish", { method: "POST" }), params())).status,
     ).toBe(409);
+
+    mocks.getApiTenantContext.mockResolvedValueOnce(OWNER);
+    mocks.publishApprovedPost.mockRejectedValueOnce(new PublishIdempotencyConflictError());
+    const idemConflict = await publishPost(
+      new NextRequest("http://localhost:3000/api/posts/p_1/publish", {
+        method: "POST",
+        headers: { "Idempotency-Key": "reused-key" },
+      }),
+      params(),
+    );
+    expect(idemConflict.status).toBe(409);
+    expect(idemConflict.headers.get("Cache-Control")).toContain("no-store");
+
+    mocks.getApiTenantContext.mockResolvedValueOnce(OWNER);
+    mocks.publishApprovedPost.mockRejectedValueOnce(new PublishPersistenceError());
+    const persistErr = await publishPost(
+      new NextRequest("http://localhost:3000/api/posts/p_1/publish", { method: "POST" }),
+      params(),
+    );
+    expect(persistErr.status).toBe(500);
+    expect(persistErr.headers.get("Cache-Control")).toContain("no-store");
+    expect(await persistErr.json()).toEqual({
+      error:
+        "The platform may have accepted this post, but saving the confirmation failed. Verify on the platform before retrying.",
+    });
 
     mocks.getApiTenantContext.mockResolvedValueOnce(OWNER);
     mocks.publishApprovedPost.mockRejectedValueOnce(new TenantNotFoundError("Post"));

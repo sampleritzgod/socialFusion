@@ -302,6 +302,7 @@ describe("Fail-closed safety for unsupported platforms & operations", () => {
 
     const fakeDb = {
       organizationMember: { findUnique: vi.fn().mockResolvedValue({ role: "OWNER" }) },
+      publishAttempt: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       $transaction: vi.fn(async (cb: (tx: typeof fakeTx) => Promise<unknown>) => cb(fakeTx)),
     } as unknown as PrismaClient;
 
@@ -391,7 +392,16 @@ describe("Fail-closed safety for unsupported platforms & operations", () => {
         socialAccountId: "acc_fb",
         contentOverride: null,
         status: "FAILED",
-        publishAttempts: [{ id: "att_1", attemptNumber: 1, status: "FAILED" }],
+        publishAttempts: [
+          {
+            id: "att_1",
+            attemptNumber: 1,
+            status: "FAILED",
+            retryClass: "TRANSIENT",
+            dispatchedAt: null,
+            leaseExpiresAt: null,
+          },
+        ],
         socialAccount: {
           id: "acc_fb",
           platform: "FACEBOOK",
@@ -410,7 +420,16 @@ describe("Fail-closed safety for unsupported platforms & operations", () => {
         socialAccountId: "acc_ig",
         contentOverride: null,
         status: "FAILED",
-        publishAttempts: [{ id: "att_ig_1", attemptNumber: 1, status: "FAILED" }],
+        publishAttempts: [
+          {
+            id: "att_ig_1",
+            attemptNumber: 1,
+            status: "FAILED",
+            retryClass: "PERMANENT",
+            dispatchedAt: null,
+            leaseExpiresAt: null,
+          },
+        ],
         socialAccount: {
           id: "acc_ig",
           platform: "INSTAGRAM",
@@ -463,10 +482,16 @@ describe("Fail-closed safety for unsupported platforms & operations", () => {
         create: attemptCreateSpy,
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
+      publishIdempotencyRecord: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue({ id: "idem_1" }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
     };
 
     const fakeDb = {
       organizationMember: { findUnique: vi.fn().mockResolvedValue({ role: "OWNER" }) },
+      publishAttempt: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       $transaction: vi.fn(async (cb: (tx: typeof fakeTx) => Promise<unknown>) => cb(fakeTx)),
     } as unknown as PrismaClient;
 
@@ -495,7 +520,8 @@ describe("Fail-closed safety for unsupported platforms & operations", () => {
     expect(attemptCreateSpy.mock.calls[0]?.[0]?.data?.postTargetId).toBe("t_fb");
 
     // Older UNCERTAIN attempt (beyond index 5) must still block blind retries.
-    fakeTx.post.findFirst.mockResolvedValueOnce({
+    // Use mockResolvedValue because Phase 0 stale-claim recovery and Phase 1 TX1 both read post.findFirst.
+    fakeTx.post.findFirst.mockResolvedValue({
       id: "post_old_uncertain",
       organizationId: "org_1",
       content: "Retry caption",

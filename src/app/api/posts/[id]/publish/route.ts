@@ -15,6 +15,8 @@ import {
   publishApprovedPost,
   PublishCapabilityError,
   PublishConflictError,
+  PublishIdempotencyConflictError,
+  PublishPersistenceError,
   PublishPreconditionError,
   PublishUncertainOutcomeError,
 } from "@/services/publishing/publish-service";
@@ -101,10 +103,14 @@ export async function POST(
     }
     if (
       err instanceof PublishPreconditionError ||
+      err instanceof PublishIdempotencyConflictError ||
       err instanceof PublishConflictError ||
       err instanceof PublishUncertainOutcomeError
     ) {
       return NextResponse.json({ error: err.message }, { status: 409, headers: NO_STORE_HEADERS });
+    }
+    if (err instanceof PublishPersistenceError) {
+      return NextResponse.json({ error: err.message }, { status: 500, headers: NO_STORE_HEADERS });
     }
     if (err instanceof TenantForbiddenError) {
       return NextResponse.json({ error: err.message }, { status: 403, headers: NO_STORE_HEADERS });

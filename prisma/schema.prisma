@@ -92,6 +92,11 @@ enum PublishRetryClass {
   UNCERTAIN
 }
 
+enum PublishIdempotencyStatus {
+  IN_PROGRESS
+  COMPLETED
+}
+
 enum AiRequestStatus {
   RESERVED
   SUCCEEDED
@@ -173,10 +178,11 @@ model Organization {
   posts           Post[]
   postTargets     PostTarget[]
   media           Media[]
-  approvals       Approval[]
-  publishAttempts PublishAttempt[]
-  analytics       AnalyticsSnapshot[]
-  brandVoice      BrandVoice?
+  approvals                 Approval[]
+  publishAttempts           PublishAttempt[]
+  publishIdempotencyRecords PublishIdempotencyRecord[]
+  analytics                 AnalyticsSnapshot[]
+  brandVoice                BrandVoice?
   aiDailyQuotas   AiDailyQuota[]
   aiUsageLogs     AiUsageLog[]
 }
@@ -256,8 +262,9 @@ model Post {
   author       User         @relation("PostAuthor", fields: [authorId], references: [id], onDelete: Restrict)
   targets      PostTarget[]
   media        Media[]
-  approvals    Approval[]
-  publishAttempts PublishAttempt[]
+  approvals                 Approval[]
+  publishAttempts           PublishAttempt[]
+  publishIdempotencyRecords PublishIdempotencyRecord[]
 
   @@unique([organizationId, id])
   @@index([organizationId, status, scheduledAt])
@@ -305,11 +312,14 @@ model PublishAttempt {
   retryClass        PublishRetryClass    @default(NONE)
   providerErrorCode String?
   errorMessage      String?
-  platformPostId    String?
-  platformPostUrl   String?
-  responseMeta      Json?
-  startedAt         DateTime             @default(now())
-  finishedAt        DateTime?
+  platformPostId        String?
+  platformPostUrl       String?
+  responseMeta          Json?
+  requestIdempotencyKey String?
+  dispatchedAt          DateTime?
+  leaseExpiresAt        DateTime?
+  startedAt             DateTime             @default(now())
+  finishedAt            DateTime?
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   post         Post         @relation(fields: [organizationId, postId], references: [organizationId, id], onDelete: Cascade)
@@ -318,6 +328,26 @@ model PublishAttempt {
   @@unique([postTargetId, attemptNumber])
   @@index([organizationId, postId])
   @@index([organizationId, postTargetId, startedAt])
+  @@index([organizationId, status, leaseExpiresAt])
+  @@index([organizationId, requestIdempotencyKey])
+}
+
+model PublishIdempotencyRecord {
+  id             String                   @id @default(cuid())
+  organizationId String
+  postId         String
+  idempotencyKey String
+  payloadHash    String
+  status         PublishIdempotencyStatus @default(IN_PROGRESS)
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+  completedAt    DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  post         Post         @relation(fields: [organizationId, postId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, postId])
 }
 
 model Media {

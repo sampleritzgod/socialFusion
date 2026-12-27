@@ -276,6 +276,7 @@ export async function publishToFacebookPage(
       link: string | null;
       image?: { buffer: Buffer; mimeType: string; filename: string };
     };
+    onBeforeDispatch?: () => Promise<void>;
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<FacebookPublishResult> {
@@ -286,48 +287,57 @@ export async function publishToFacebookPage(
     : `/${encodeURIComponent(input.pageId)}/feed`;
   const endpointUrl = `https://graph.facebook.com/${graphVersion}${endpointPath}`;
 
+  let requestInit: RequestInit;
+  if (isPhoto) {
+    if (!input.payload.image) {
+      throw new FacebookPublishValidationError(
+        "Image binary payload is missing for Facebook photo publication.",
+      );
+    }
+    const formData = new FormData();
+    const blob = new Blob([new Uint8Array(input.payload.image.buffer)], {
+      type: input.payload.image.mimeType,
+    });
+    formData.append("source", blob, input.payload.image.filename);
+    formData.append("published", "true");
+    if (input.payload.message.length > 0) {
+      formData.append("message", input.payload.message);
+    }
+    requestInit = {
+      method: "POST",
+      headers: { Authorization: `Bearer ${input.pageAccessToken}` },
+      body: formData,
+      cache: "no-store",
+      signal: AbortSignal.timeout(25_000),
+    };
+  } else {
+    const form = new URLSearchParams();
+    form.set("message", input.payload.message);
+    form.set("published", "true");
+    if (input.payload.link) {
+      form.set("link", input.payload.link);
+    }
+    requestInit = {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${input.pageAccessToken}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: form.toString(),
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    };
+  }
+
+  // Fencing hook runs strictly before external dispatch and outside the network catch block
+  // so pre-dispatch failures are never misclassified as UNCERTAIN provider timeouts.
+  if (input.onBeforeDispatch) {
+    await input.onBeforeDispatch();
+  }
+
   let res: Response;
   try {
-    if (isPhoto) {
-      if (!input.payload.image) {
-        throw new FacebookPublishValidationError(
-          "Image binary payload is missing for Facebook photo publication.",
-        );
-      }
-      const formData = new FormData();
-      const blob = new Blob([new Uint8Array(input.payload.image.buffer)], {
-        type: input.payload.image.mimeType,
-      });
-      formData.append("source", blob, input.payload.image.filename);
-      formData.append("published", "true");
-      if (input.payload.message.length > 0) {
-        formData.append("message", input.payload.message);
-      }
-      res = await fetchImpl(endpointUrl, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${input.pageAccessToken}` },
-        body: formData,
-        cache: "no-store",
-        signal: AbortSignal.timeout(25_000),
-      });
-    } else {
-      const form = new URLSearchParams();
-      form.set("message", input.payload.message);
-      form.set("published", "true");
-      if (input.payload.link) {
-        form.set("link", input.payload.link);
-      }
-      res = await fetchImpl(endpointUrl, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${input.pageAccessToken}`,
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: form.toString(),
-        cache: "no-store",
-        signal: AbortSignal.timeout(20_000),
-      });
-    }
+    res = await fetchImpl(endpointUrl, requestInit);
   } catch (err) {
     if (err instanceof FacebookPublishValidationError) throw err;
     const classified = classifyFacebookError({ isNetworkOrTimeout: true });
@@ -342,15 +352,15 @@ export async function publishToFacebookPage(
   try {
     body = await res.json();
   } catch {
+    const isAmbiguous = res.ok || res.status >= 500;
     const classified = classifyFacebookError({ status: res.status });
     throw new FacebookPublishProviderError({
-      message:
-        res.status >= 500
-          ? classified.message
-          : "Unexpected non-JSON response from Meta Graph API.",
-      retryClass: res.status >= 500 ? "UNCERTAIN" : classified.retryClass,
+      message: isAmbiguous
+        ? "Meta Graph API returned an unreadable response after accepting the request. Verify on Facebook before retrying to avoid duplicate posts."
+        : "Unexpected non-JSON response from Meta Graph API.",
+      retryClass: isAmbiguous ? "UNCERTAIN" : classified.retryClass,
       httpStatus: res.status,
-      isUncertain: res.status >= 500,
+      isUncertain: isAmbiguous,
     });
   }
 

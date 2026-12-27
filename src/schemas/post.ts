@@ -193,6 +193,7 @@ export type PublishAttemptDTO = {
   errorMessage: string | null;
   platformPostId: string | null;
   platformPostUrl: string | null;
+  dispatchedAtIso?: string | null;
   startedAtIso: string;
   finishedAtIso: string | null;
 };

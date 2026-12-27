@@ -9,6 +9,7 @@ import {
   publishApprovedPost,
   PublishCapabilityError,
   PublishConflictError,
+  PublishIdempotencyConflictError,
   PublishPreconditionError,
   PublishUncertainOutcomeError,
 } from "@/services/publishing/publish-service";
@@ -271,13 +272,33 @@ describe("Facebook publishing service PostgreSQL integration (socialfusion_test)
     });
     expect(JSON.stringify(published)).not.toContain("EAAG_page_token_a_secret");
 
-    // Duplicate idempotency key / already-published post rejected.
+    // Duplicate idempotency key replays the persisted outcome with zero extra provider calls.
+    const replayed = await publishApprovedPost(testDb, s.ownerA, photoPost.id, {
+      requestIdempotencyKey: "req-photo-1",
+      fetchImpl: mockFetch,
+    });
+    expect(replayed).toEqual(published);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+
+    // Different key on already-published post is still rejected.
     await expect(
       publishApprovedPost(testDb, s.ownerA, photoPost.id, {
-        requestIdempotencyKey: "req-photo-1",
+        requestIdempotencyKey: "req-photo-different",
         fetchImpl: mockFetch,
       }),
     ).rejects.toBeInstanceOf(PublishPreconditionError);
+
+    // Reusing the same idempotency key on another post fails with conflict.
+    const otherPost = await createApprovedPost(s, {
+      content: "Another post",
+      socialAccountIds: [s.fbReadyA.id],
+    });
+    await expect(
+      publishApprovedPost(testDb, s.ownerA, otherPost.id, {
+        requestIdempotencyKey: "req-photo-1",
+        fetchImpl: mockFetch,
+      }),
+    ).rejects.toBeInstanceOf(PublishIdempotencyConflictError);
   });
 
   it("handles partial multi-target failure, expired token (190), media read error, concurrency, and UNCERTAIN timeouts", async () => {
@@ -393,5 +414,120 @@ describe("Facebook publishing service PostgreSQL integration (socialfusion_test)
     const rawAccount = await testDb.socialAccount.findUniqueOrThrow({ where: { id: s.fbReadyA.id } });
     expect(rawAccount.status).toBe("REAUTH_REQUIRED");
     expect(rawAccount.accessTokenEnc).toBeNull();
+
+    // 6. Retrying before reconnect is blocked; reconnecting allows clean retry.
+    await expect(
+      publishApprovedPost(testDb, s.ownerA, authFailPost.id, {
+        fetchImpl: authFailFetch,
+      }),
+    ).rejects.toBeInstanceOf(PublishCapabilityError);
+
+    const freshEnc = encryptToken("EAAG_reconnected_token", buildTokenAad(s.orgA.id, "FACEBOOK"));
+    await testDb.socialAccount.update({
+      where: { id: s.fbReadyA.id },
+      data: {
+        status: "ACTIVE",
+        accessTokenEnc: freshEnc.ciphertext,
+        encryptionKeyVersion: freshEnc.keyVersion,
+        lastVerifiedAt: new Date(),
+      },
+    });
+    const reconnectedFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "111000111_reconn" }), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ permalink_url: "https://www.facebook.com/111000111/posts/reconn/" }),
+          { status: 200 },
+        ),
+      );
+    const reconnectedResult = await publishApprovedPost(testDb, s.ownerA, authFailPost.id, {
+      fetchImpl: reconnectedFetch,
+    });
+    expect(reconnectedResult.status).toBe("PUBLISHED");
+    expect(reconnectedResult.attempts).toHaveLength(2);
+  });
+
+  it("recovers stale pre-dispatch claims and blocks stale post-dispatch claims in PostgreSQL", async () => {
+    const s = await seedFixture();
+    const past = new Date(Date.now() - 180_000);
+    const expired = new Date(Date.now() - 60_000);
+
+    // Pre-dispatch crash recovery -> FAILED / TRANSIENT -> succeeds on retry.
+    const prePost = await createApprovedPost(s, {
+      content: "Stale pre-dispatch",
+      socialAccountIds: [s.fbReadyA.id],
+    });
+    await testDb.post.update({ where: { id: prePost.id }, data: { status: "PUBLISHING" } });
+    await testDb.postTarget.update({
+      where: { id: prePost.targets[0].id },
+      data: { status: "PUBLISHING", attemptCount: 1 },
+    });
+    await testDb.publishAttempt.create({
+      data: {
+        organizationId: s.orgA.id,
+        postId: prePost.id,
+        postTargetId: prePost.targets[0].id,
+        attemptNumber: 1,
+        idempotencyKey: `${s.orgA.id}:${prePost.targets[0].id}:stale-pre`,
+        status: "CLAIMED",
+        retryClass: "NONE",
+        dispatchedAt: null,
+        startedAt: past,
+        leaseExpiresAt: expired,
+      },
+    });
+    const recoveryFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "111000111_pre" }), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ permalink_url: "https://www.facebook.com/111000111/posts/pre/" }),
+          { status: 200 },
+        ),
+      );
+    const recoveredPre = await publishApprovedPost(testDb, s.ownerA, prePost.id, {
+      fetchImpl: recoveryFetch,
+    });
+    expect(recoveredPre.status).toBe("PUBLISHED");
+    expect(recoveredPre.attempts.find((a) => a.attemptNumber === 1)).toMatchObject({
+      status: "FAILED",
+      retryClass: "TRANSIENT",
+      providerErrorCode: "ABANDONED_BEFORE_DISPATCH",
+    });
+
+    // Post-dispatch crash recovery -> UNCERTAIN -> blocks blind retry.
+    const postCrash = await createApprovedPost(s, {
+      content: "Stale post-dispatch",
+      socialAccountIds: [s.fbReadyA.id],
+    });
+    await testDb.post.update({ where: { id: postCrash.id }, data: { status: "PUBLISHING" } });
+    await testDb.postTarget.update({
+      where: { id: postCrash.targets[0].id },
+      data: { status: "PUBLISHING", attemptCount: 1 },
+    });
+    await testDb.publishAttempt.create({
+      data: {
+        organizationId: s.orgA.id,
+        postId: postCrash.id,
+        postTargetId: postCrash.targets[0].id,
+        attemptNumber: 1,
+        idempotencyKey: `${s.orgA.id}:${postCrash.targets[0].id}:stale-post`,
+        status: "CLAIMED",
+        retryClass: "NONE",
+        dispatchedAt: past,
+        startedAt: past,
+        leaseExpiresAt: expired,
+      },
+    });
+    await expect(
+      publishApprovedPost(testDb, s.ownerA, postCrash.id, { fetchImpl: recoveryFetch }),
+    ).rejects.toBeInstanceOf(PublishUncertainOutcomeError);
+    const crashAttempts = await testDb.publishAttempt.findMany({ where: { postId: postCrash.id } });
+    expect(crashAttempts[0]).toMatchObject({
+      status: "UNCERTAIN",
+      retryClass: "UNCERTAIN",
+      providerErrorCode: "CRASH_AFTER_DISPATCH",
+    });
   });
 });
