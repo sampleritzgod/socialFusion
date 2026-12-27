@@ -2,10 +2,10 @@
 
 A multi-tenant SaaS workspace for planning, reviewing, previewing, and publishing social media content from one place.
 
-> **Status: Stages A–E, Stage 2 Unified Publish, Platform Integration Foundation, Stage F1 Facebook Publishing, and Stage 3 AI Content Intelligence Implemented (`feat/stage-f1-facebook-publishing`).**  
-> SocialFusion supports email/password and Google OAuth sign-in (Auth.js v5 JWT, persistent DB `User.id`, no unsafe auto-linking, explicit authenticated Google linking), multi-tenant organizations with 4-role RBAC, Midnight Emerald light/dark UI, a platform-agnostic integration registry (`src/services/platforms/*`), official OAuth connections for **Facebook Pages** and **Instagram Professional accounts (Business & Creator)** with AES-256-GCM encrypted token storage, a **Media Library**, a **Unified Publish Composer** with isolated per-platform captions, live approximation previews, inline upload, and direct `Save draft` / `Submit for approval`, **Stage 3 AI Content Intelligence** (organization-scoped **Brand Voice** profile, OpenAI-compatible server-side caption assistant generating one original caption plus per-platform suggestions with daily quota metering and explicit user review/apply), a timezone-safe **Content Calendar**, a complete **Approval Workflow**, and **Stage F1 live Facebook Page publishing** (`text`, `link`, and single-image photo via Meta Graph API, 2-phase atomic claims, `PublishAttempt` history, and `UNCERTAIN` timeout protection).
+> **Status: Stages A–E, Stage 2 Unified Publish, Platform Integration Foundation, Stage F1 Facebook Publishing, Stage 3 AI Content Intelligence, and Stage 4 Lightweight Media Adaptation Implemented (`feat/stage-f1-facebook-publishing`).**  
+> SocialFusion supports email/password and Google OAuth sign-in (Auth.js v5 JWT, persistent DB `User.id`, no unsafe auto-linking, explicit authenticated Google linking), multi-tenant organizations with 4-role RBAC, Midnight Emerald light/dark UI, a platform-agnostic integration registry (`src/services/platforms/*`), official OAuth connections for **Facebook Pages** and **Instagram Professional accounts (Business & Creator)** with AES-256-GCM encrypted token storage, a **Media Library** with **Stage 4 Lightweight Media Adaptation** (Sharp server-side EXIF-aware crop/resize/format adaptation across 6 presets saving derivatives without modifying originals), a **Unified Publish Composer** with isolated per-platform captions, live approximation previews, inline upload, and direct `Save draft` / `Submit for approval`, **Stage 3 AI Content Intelligence** (organization-scoped **Brand Voice** profile, OpenAI-compatible server-side caption assistant generating one original caption plus per-platform suggestions with daily quota metering and explicit user review/apply), a timezone-safe **Content Calendar**, a complete **Approval Workflow**, and **Stage F1 live Facebook Page publishing** (`text`, `link`, and single-image photo via Meta Graph API, 2-phase atomic claims, `PublishAttempt` history, and `UNCERTAIN` timeout protection).
 >
-> **Important:** Automated scheduling workers, Instagram live publishing, LinkedIn/YouTube/X integrations, AI image/video editing, analytics sync, and billing are **not implemented yet**. External live Facebook Page publishing and real AI API smoke tests have **not** been executed in this environment (`AI_API_KEY` / `AI_BASE_URL` / `AI_MODEL` are unset locally).
+> **Important:** Automated scheduling workers, Instagram live publishing, LinkedIn/YouTube/X integrations, AI image generation/background removal, video editing/subtitles, analytics sync, and billing are **not implemented yet**. External live Facebook Page publishing and real AI API smoke tests have **not** been executed in this environment (`AI_API_KEY` / `AI_BASE_URL` / `AI_MODEL` are unset locally).
 
 ## Principles
 - Official platform APIs only; no scraping, fake connections, fake publishing outcomes, or restriction bypassing.
@@ -61,7 +61,7 @@ When unset, the UI shows a clear configuration message and fails closed (`503`) 
 - **UI:** Tailwind CSS 4.3.3, Radix/shadcn-style components, Lucide, Recharts (installed; no charts wired yet)
 - **Forms & validation:** React Hook Form, Zod 4
 - **Database & ORM:** Neon PostgreSQL (dev app DB), Prisma 7.10.1 (`@prisma/adapter-pg`). Local Docker PostgreSQL 16 is used only for isolated `socialfusion_test` integration tests.
-- **Media storage:** Cloudinary (signed REST API when configured) with private local dev fallback (`.data/media`); fails closed (`503`) in production if unconfigured.
+- **Media & image processing:** Cloudinary (signed REST API when configured) with private local dev fallback (`.data/media`), fails closed (`503`) in production; **Sharp** (`serverExternalPackages: ["sharp"]`) for EXIF-aware cropping, compression, transparency preservation, and derivative creation.
 - **Authentication:** Auth.js v5 (`next-auth@5.0.0-beta.32`) Credentials (`bcryptjs` cost 12) + Google OAuth with JWT sessions (7-day `maxAge`).
 - **Testing & tooling:** Vitest 5, ESLint 9, npm
 - **Planned / not integrated:** Redis + BullMQ / automatic scheduling workers, external analytics sync, AI caption/video tooling, billing.
@@ -109,17 +109,19 @@ npx prisma migrate status         # confirms "Database schema is up to date!"
 > Integration tests use a dedicated local `socialfusion_test` database guarded by `tests/helpers/test-db.ts` (refuses non-`localhost`/`127.0.0.1` hosts and non-`*_test` database names). Start Docker PostgreSQL before running integration tests; never point tests at Neon.
 
 ## Current Implementation Status (26 Dec 2026, `feat/stage-f1-facebook-publishing`)
-- **Implemented & migration-verified on Neon (6 migrations):**
+- **Implemented & migration-verified on Neon (7 migrations via `DATABASE_URL_UNPOOLED`):**
   - `20261207000000_init`
   - `20261221000000_enforce_media_post_same_org`
   - `20261223000000_add_auth_accounts_oauth_state_and_account_metadata`
   - `20261223010000_add_post_planned_for`
   - `20261224010000_stage_f1_facebook_publishing`
   - `20261226010000_stage_3_ai_content_intelligence`
+  - `20261227010000_stage_4_media_adaptation`
 - **Implemented & automated-test verified (unit + route tests):**
   - Stages A–E (Auth, Multi-Tenant RBAC, Meta OAuth foundations, Media Library, Posts, Calendar, Approvals).
   - **Stage 2 — Unified Publish Experience:** single-screen responsive composer (`src/features/posts/post-composer-dialog.tsx`), isolated per-platform `contentOverride` helpers (`src/features/posts/composer-state.ts`), platform-aware approximation previews (`src/features/posts/platform-preview-card.tsx`), inline compact media upload (`src/features/media/media-upload-zone.tsx`), honest account connection + publish-capability badges, dynamic platform filter options, and direct `Save draft` / `Submit for approval`.
   - **Stage 3 — AI Content Intelligence:** organization-scoped `BrandVoice` profile (`src/features/posts/brand-voice-panel.tsx`, `GET/PUT /api/brand-voice`, `brand_voice:manage` RBAC for `OWNER`/`ADMIN`), isolated OpenAI-compatible server-side AI provider (`src/services/ai/ai-provider.ts`), atomic daily quota reservation + metadata-only `AiUsageLog` (`src/services/ai/caption-service.ts`, `POST /api/ai/captions`), strict Zod output validation, and explicit review/apply UI inside the composer (never auto-saves or auto-publishes).
+  - **Stage 4 — Lightweight Media Adaptation:** Sharp server-side processor (`src/services/media/image-processor.ts`), `POST /api/media/[id]/adapt`, shared aspect-ratio presets (`Original`, `Square 1:1`, `Portrait 4:5`, `Landscape 16:9`, `Vertical 9:16`, `Wide 1.91:1`) & crop geometry (`src/schemas/media-adaptation.ts`), interactive `MediaAdaptDialog` (`src/features/media/media-adapt-dialog.tsx`) integrated into `MediaLibraryClient`, `MediaCard`, and `MediaPreviewDialog`. Saves adapted images as separate `Media` rows linked via `sourceMediaId` + `aspectPreset` (same-org DB trigger enforced) while leaving originals untouched.
   - **Platform Integration Foundation:** registry (`src/services/platforms/registry.ts`), `facebook.ts`, `instagram.ts`, and fail-closed `planned-adapter.ts` for `linkedin.ts`, `youtube.ts`, and `x.ts`.
   - **Stage F1 — Facebook Live Publishing:** `POST /api/posts/[id]/publish`, `src/services/publishing/facebook-publisher.ts`, `src/services/publishing/publish-service.ts`.
 - **Not verified in this gate / Blocked:**

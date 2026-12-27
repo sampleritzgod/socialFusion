@@ -33,6 +33,7 @@ import {
   type MediaItemDTO,
   type MediaSummaryDTO,
 } from "@/schemas/media";
+import { MediaAdaptDialog } from "./media-adapt-dialog";
 import { MediaCard } from "./media-card";
 import { MediaPreviewDialog } from "./media-preview-dialog";
 import { MediaUploadZone } from "./media-upload-zone";
@@ -88,6 +89,7 @@ export function MediaLibraryClient({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   const [previewItem, setPreviewItem] = useState<MediaItemDTO | null>(null);
+  const [adaptTarget, setAdaptTarget] = useState<MediaItemDTO | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MediaItemDTO | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -109,6 +111,15 @@ export function MediaLibraryClient({
   function handleUploaded(item: MediaItemDTO) {
     setErrorMessage(null);
     setSuccessMessage(`Uploaded "${item.name}" (${formatBytes(item.bytes)}).`);
+    updateItems([item, ...items.filter((p) => p.id !== item.id)]);
+    router.refresh();
+  }
+
+  function handleAdapted(item: MediaItemDTO) {
+    setErrorMessage(null);
+    setSuccessMessage(
+      `Saved adapted image "${item.name}" (${formatBytes(item.bytes)}). Original image was kept unchanged.`,
+    );
     updateItems([item, ...items.filter((p) => p.id !== item.id)]);
     router.refresh();
   }
@@ -348,7 +359,9 @@ export function MediaLibraryClient({
               key={item.id}
               item={item}
               canManage={canManage}
+              canAdapt={canUpload && storageStatus.configured}
               onPreview={setPreviewItem}
+              onRequestAdapt={setAdaptTarget}
               onRequestDelete={openDeleteDialog}
             />
           ))}
@@ -362,7 +375,19 @@ export function MediaLibraryClient({
           if (!open) setPreviewItem(null);
         }}
         canManage={canManage}
+        canAdapt={canUpload && storageStatus.configured}
+        onRequestAdapt={setAdaptTarget}
         onRequestDelete={openDeleteDialog}
+      />
+
+      <MediaAdaptDialog
+        key={adaptTarget?.id ?? "closed"}
+        item={adaptTarget}
+        open={Boolean(adaptTarget)}
+        onOpenChange={(open) => {
+          if (!open) setAdaptTarget(null);
+        }}
+        onAdapted={handleAdapted}
       />
 
       <Dialog

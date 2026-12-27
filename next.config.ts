@@ -5,6 +5,7 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   cacheComponents: true,
   partialPrefetching: true,
+  serverExternalPackages: ["sharp"],
   turbopack: {
     // Pin the project root (a stray lockfile in the home directory confuses detection).
     root: process.cwd(),

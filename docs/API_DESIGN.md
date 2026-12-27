@@ -27,6 +27,7 @@ All implemented endpoints enforce session auth (`401`), verified `OrganizationMe
 | `GET` | `/api/media` | `read` | Lists workspace media with `q` / `mimeType` filters and summary counts. |
 | `POST` | `/api/media` | `media:write` | Uploads JPEG/PNG/WebP (max 10 MB; SVG rejected; magic-byte validation) to Cloudinary or local dev storage (`503` if unconfigured in production). |
 | `GET` / `DELETE` | `/api/media/[id]` | `read` / `media:manage` | Reads metadata or deletes unused asset (`409` if attached to any post). |
+| `POST` | `/api/media/[id]/adapt` | `media:write` | Adapts an existing workspace image using Sharp (`preset`, `offsetX`, `offsetY`, `zoom`, optional `cropRect`, `outputMimeType`, `name`). Saves a new `Media` derivative linked via `sourceMediaId` + `aspectPreset` while preserving the original unchanged. Returns `201` with `private, no-store`, `400` on invalid crop/format/corrupt image, `404` on foreign/missing source, `503` if storage unconfigured, `502` on storage error. |
 | `GET` | `/api/media/[id]/file` | `read` | Streams media bytes through authenticated tenant-authorized endpoint (`?download=1` supported). |
 
 ### AI Content Intelligence (Stage 3)

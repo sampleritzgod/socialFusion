@@ -33,7 +33,7 @@ flowchart LR
   - **Encryption at rest:** `src/lib/crypto/token-encryption.ts` uses AES-256-GCM (`TOKEN_ENCRYPTION_KEY`, random 12-byte IV, 16-byte tag, `v1:` envelope, `organizationId:platform` AAD). Token columns are excluded from client DTOs and default selects.
 
 ### Implemented Workflow Modules
-- **Media Library (`/media`, `/api/media/*`):** Cloudinary signed REST API when configured, private local dev `.data/media` fallback in non-production, fail-closed `503` in production. JPEG/PNG/WebP up to 10 MB; SVG rejected; magic-byte + MIME + extension validation; `409` delete protection for attached assets.
+- **Media Library & Stage 4 Lightweight Media Adaptation (`/media`, `/api/media/*`):** Cloudinary signed REST API when configured, private local dev `.data/media` fallback in non-production, fail-closed `503` in production. JPEG/PNG/WebP up to 10 MB; SVG rejected; magic-byte + MIME + extension validation; `409` delete protection for attached assets. Stage 4 adds `src/services/media/image-processor.ts` (Sharp, `serverExternalPackages: ["sharp"]`, 40 MP input cap, 4096 px max output, EXIF auto-orientation, proportional crop, PNG/WebP transparency preservation, JPEG white-flatten + mozjpeg quality 85), `POST /api/media/[id]/adapt`, and `MediaAdaptDialog` saving derivatives linked via `sourceMediaId` + `aspectPreset` (same-org DB trigger) with cleanup on DB failure.
 - **Stage 2 — Unified Publish Experience (`/posts`, `/api/posts/*`):**
   - `src/features/posts/composer-state.ts`: pure client-safe helpers isolating per-platform `contentOverride` edits, resetting to original caption, stripping inactive/disconnected targets with honest warning, and exposing a clean `PlatformCaptionSuggestion` seam for future AI integration (no fake AI UI).
   - `src/features/posts/platform-preview-card.tsx`: platform-aware approximation previews (image & video safe, zero fabricated metrics, explicit approximation label, inline errors/warnings).
@@ -56,7 +56,7 @@ flowchart LR
 - Instagram live publishing
 - LinkedIn, YouTube, and X integrations
 - Facebook video & multi-image publishing
-- AI image generation, image cropping, and AI video editing
+- AI image generation, AI background removal, and AI video editing
 - External analytics sync (`AnalyticsSnapshot` has no ingestion pipeline)
 - Auth/publish rate limiting, email verification, password recovery, audit log table, and billing
 

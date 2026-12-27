@@ -8,8 +8,9 @@
 4. [20261223010000_add_post_planned_for](../prisma/migrations/20261223010000_add_post_planned_for/migration.sql)
 5. [20261224010000_stage_f1_facebook_publishing](../prisma/migrations/20261224010000_stage_f1_facebook_publishing/migration.sql)
 6. [20261226010000_stage_3_ai_content_intelligence](../prisma/migrations/20261226010000_stage_3_ai_content_intelligence/migration.sql)
+7. [20261227010000_stage_4_media_adaptation](../prisma/migrations/20261227010000_stage_4_media_adaptation/migration.sql)
 
-All 6 migrations are confirmed applied and up to date on the configured Neon dev database (`neondb`, verified via `npx prisma migrate status`).
+All 7 migrations are confirmed applied and up to date on the configured Neon dev database (`neondb`, verified via `npx prisma migrate status` using `DATABASE_URL_UNPOOLED`).
 
 ## 1. Current Implemented Schema (`prisma/schema.prisma`)
 
@@ -75,8 +76,9 @@ IDs use `cuid()` strings (`TEXT`). Timestamps use `TIMESTAMP(3)` (UTC).
 9. **`PublishAttempt`** *(added in `20261224010000_stage_f1_facebook_publishing`)* — `id`, `organizationId`, `postId`, `postTargetId`, `attemptNumber`, `idempotencyKey` (`@unique`), `status` (`PublishAttemptStatus`, default `CLAIMED`), `retryClass` (`PublishRetryClass`, default `NONE`), `providerErrorCode?`, `errorMessage?`, `platformPostId?`, `platformPostUrl?`, `responseMeta` (`Json?`), `startedAt`, `finishedAt?`.
    - Organization-scoped FKs: `organizationId → Organization(id)`, `(organizationId, postId) → Post(organizationId, id)`, `(organizationId, postTargetId) → PostTarget(organizationId, id)` (`ON DELETE CASCADE`).
    - Unique `(postTargetId, attemptNumber)` and `idempotencyKey`; indexes `(organizationId, postId)` and `(organizationId, postTargetId, startedAt)`.
-10. **`Media`** — `id`, `organizationId`, `uploadedById?`, `publicId` (`@unique`), `url`, `type` (`MediaType`), `mimeType`, `bytes`, `width?`, `height?`, `durationSec?`, `name`, `tags` (`String[]`), `createdAt`.
-    - Unique `(organizationId, id)`; implicit join table `_MediaToPost` guarded by PostgreSQL trigger `enforce_media_post_same_org_trigger` (`ERRCODE = '23514'`).
+10. **`Media`** — `id`, `organizationId`, `uploadedById?`, `sourceMediaId?` (self-FK `ON DELETE SET NULL`, added in Stage 4), `aspectPreset?` (`original`..`wide`, added in Stage 4), `publicId` (`@unique`), `url`, `type` (`MediaType`), `mimeType`, `bytes`, `width?`, `height?`, `durationSec?`, `name`, `tags` (`String[]`), `createdAt`.
+    - Unique `(organizationId, id)`; index `(organizationId, sourceMediaId)`.
+    - Guarded by PostgreSQL triggers `enforce_media_post_same_org_trigger` (on `_MediaToPost`) and `enforce_media_source_same_org_trigger` (on `Media`, blocking self-references and cross-org `sourceMediaId`).
 11. **`Approval`** — `id`, `organizationId`, `postId`, `requestedById`, `reviewerId?`, `decision` (`ApprovalDecision`, default `PENDING`), `comment?`, `decidedAt?`, `createdAt`.
     - Composite FK `(organizationId, postId) → Post(organizationId, id)` (`ON DELETE CASCADE`).
 12. **`AnalyticsSnapshot`** — `id`, `organizationId`, `socialAccountId`, `date` (`@db.Date`, UTC), `followers?`, `impressions?`, `engagements?`, `clicks?`, `metrics` (`Json?`), `createdAt`.
@@ -85,9 +87,9 @@ IDs use `cuid()` strings (`TEXT`). Timestamps use `TIMESTAMP(3)` (UTC).
 14. **`AiDailyQuota`** *(added in `20261226010000_stage_3_ai_content_intelligence`)* — `id`, `organizationId`, `usageDate` (UTC `YYYY-MM-DD`), `requestCount` (default `0`), `createdAt`, `updatedAt`. Unique `(organizationId, usageDate)`; index `(usageDate)`.
 15. **`AiUsageLog`** *(added in `20261226010000_stage_3_ai_content_intelligence`)* — metadata-only log (`id`, `organizationId`, `userId`, `provider`, `model`, `usageDate`, `status`, `inputTokens?`, `outputTokens?`, `errorCode?`, `createdAt`, `finishedAt?`). Never stores prompts or AI response text. Indexes `(organizationId, usageDate)`, `(organizationId, createdAt)`, `(userId)`.
 
-### Schema & Migration Agreement Check (26 Dec 2026)
-- `prisma/schema.prisma` matches `20261224010000_stage_f1_facebook_publishing/migration.sql` and `20261226010000_stage_3_ai_content_intelligence/migration.sql`.
-- `npx prisma migrate status` against Neon `neondb`: **6 migrations found, "Database schema is up to date!"**
+### Schema & Migration Agreement Check (27 Dec 2026)
+- `prisma/schema.prisma` matches `20261224010000_stage_f1_facebook_publishing/migration.sql`, `20261226010000_stage_3_ai_content_intelligence/migration.sql`, and `20261227010000_stage_4_media_adaptation/migration.sql`.
+- `npx prisma migrate status` against Neon `neondb` (via `DATABASE_URL_UNPOOLED`): **7 migrations found, "Database schema is up to date!"**
 
 ## 2. Planned Future Schema Additions (Not Implemented Yet)
 | Planned Addition | Purpose | Target Phase |

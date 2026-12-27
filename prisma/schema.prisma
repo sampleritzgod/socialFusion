@@ -324,6 +324,10 @@ model Media {
   id             String    @id @default(cuid())
   organizationId String
   uploadedById   String?
+  /// Optional link to the original asset when this record is an adapted derivative.
+  sourceMediaId  String?
+  /// Aspect-ratio preset used to generate a derivative (e.g. "square", "portrait").
+  aspectPreset   String?
   /// Cloudinary identifiers (storage is integration-ready, not wired yet).
   publicId       String    @unique
   url            String
@@ -339,10 +343,13 @@ model Media {
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   uploadedBy   User?        @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  sourceMedia  Media?       @relation("MediaDerivatives", fields: [sourceMediaId], references: [id], onDelete: SetNull)
+  derivatives  Media[]      @relation("MediaDerivatives")
   posts        Post[]
 
   @@unique([organizationId, id])
   @@index([organizationId, createdAt])
+  @@index([organizationId, sourceMediaId])
 }
 
 model Approval {

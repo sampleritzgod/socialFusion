@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { MediaAspectPreset } from "./media-adaptation";
 
 export const MAX_MEDIA_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -39,6 +40,10 @@ export type MediaItemDTO = {
   uploadedByLabel: string;
   createdAtIso: string;
   createdAtLabel: string;
+  /** Original asset ID when this item is an adapted derivative. */
+  sourceMediaId?: string | null;
+  /** Aspect-ratio preset used to create this adapted derivative. */
+  aspectPreset?: MediaAspectPreset | null;
 };
 
 export type MediaSummaryDTO = {
