@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { SocialAccountStatus } from "@/generated/prisma/enums";
-import { normalizeDatabaseUrl } from "@/lib/db";
+import {
+  normalizeDatabaseUrl,
+  selectRuntimeDatabaseUrl,
+} from "@/lib/db";
 import { summarizeConnectedSocialAccounts } from "@/services/social-accounts/social-account-service";
 
 describe("normalizeDatabaseUrl", () => {
@@ -31,6 +34,24 @@ describe("normalizeDatabaseUrl", () => {
 
   it("returns invalid URLs unchanged", () => {
     expect(normalizeDatabaseUrl("not-a-valid-url")).toBe("not-a-valid-url");
+  });
+});
+
+describe("selectRuntimeDatabaseUrl", () => {
+  it("prefers the pooled URL for serverless runtime traffic", () => {
+    expect(
+      selectRuntimeDatabaseUrl(
+        "postgresql://user:pass@db.prisma.io:5432/postgres?sslmode=require",
+        "postgresql://user:pass@pooled.db.prisma.io:5432/postgres?sslmode=require",
+      ),
+    ).toContain("@pooled.db.prisma.io");
+  });
+
+  it("falls back to the direct URL when no pooled URL is configured", () => {
+    const direct =
+      "postgresql://user:pass@db.prisma.io:5432/postgres?sslmode=require";
+    expect(selectRuntimeDatabaseUrl(direct)).toBe(direct);
+    expect(selectRuntimeDatabaseUrl(direct, "  ")).toBe(direct);
   });
 });
 

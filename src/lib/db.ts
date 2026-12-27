@@ -29,10 +29,25 @@ export function normalizeDatabaseUrl(rawUrl: string): string {
   }
 }
 
+/**
+ * Vercel's Prisma Postgres integration supplies a direct DATABASE_URL for
+ * Prisma CLI migrations and DATABASE_URL_POOLED for serverless application
+ * traffic. Prefer the pooler at runtime, while retaining local/older setups.
+ */
+export function selectRuntimeDatabaseUrl(
+  directUrl: string,
+  pooledUrl?: string | null,
+): string {
+  return pooledUrl?.trim() || directUrl;
+}
+
 function createClient() {
+  const env = getServerEnv();
   const adapter = new PrismaPg(
     {
-      connectionString: normalizeDatabaseUrl(getServerEnv().DATABASE_URL),
+      connectionString: normalizeDatabaseUrl(
+        selectRuntimeDatabaseUrl(env.DATABASE_URL, env.DATABASE_URL_POOLED),
+      ),
       max: 10,
       idleTimeoutMillis: 20_000,
       connectionTimeoutMillis: 15_000,
