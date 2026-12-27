@@ -10,6 +10,10 @@ A multi-tenant SaaS workspace for planning, reviewing, scheduling, and tracking 
 - OAuth access tokens are encrypted server-side with AES-256-GCM (`TOKEN_ENCRYPTION_KEY`) and never exposed to clients or logs.
 - Every organization-owned record carries `organizationId` and is verified server-side.
 
+## Production deployment
+
+See [docs/PRODUCTION_SETUP.md](docs/PRODUCTION_SETUP.md) for the Vercel + Prisma Postgres setup, production migration commands, required environment variables, Google OAuth callback, and Meta Facebook/Instagram redirect URIs.
+
 ## External OAuth Setup (Required for Real Connections)
 1. **Google Cloud OAuth (Application Sign-In):**
    - Create an OAuth 2.0 Web Client in Google Cloud Console.
