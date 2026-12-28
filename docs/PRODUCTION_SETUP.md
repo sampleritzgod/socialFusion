@@ -17,7 +17,7 @@ The integration supplies:
 - `DATABASE_URL_POOLED`: pooled connection for application traffic.
 - `POSTGRES_URL` and `PRISMA_DATABASE_URL`: additional integration variables.
 
-The application runtime prefers `DATABASE_URL_POOLED` and falls back to `DATABASE_URL`. `prisma.config.ts` deliberately continues to use the direct `DATABASE_URL` for migrations.
+The application runtime prefers `DATABASE_URL_POOLED` and falls back to `DATABASE_URL`. `prisma.config.ts` uses `DATABASE_URL_UNPOOLED` when explicitly set, then falls back to direct `DATABASE_URL` for migrations. For local Neon development, `DATABASE_URL` may hold the pooled URL and `DATABASE_URL_UNPOOLED` the direct URL. Keep Production, Preview, and local database credentials separated; never point integration tests at a production database.
 
 ## 2. Apply committed migrations to production
 

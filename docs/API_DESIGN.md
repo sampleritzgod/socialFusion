@@ -1,11 +1,20 @@
 # SocialFusion — API & Server Action Design
 
-**Status:** Aligned v0.3 (26 Dec 2026, `feat/stage-f1-facebook-publishing`).  
-All implemented endpoints enforce session auth (`401`), verified `OrganizationMember` scope (`404` for foreign IDs), RBAC (`403`), Zod validation (`400`/`422`), and `Cache-Control: private, no-store, max-age=0` headers.
+**Status:** Aligned to local `main` (28 Dec 2026).
+Organization-owned API endpoints enforce session auth (`401`), verified `OrganizationMember` scope (`404` for foreign IDs), RBAC (`403`), Zod validation (`400`/`422`), and `Cache-Control: private, no-store, max-age=0` headers.
 
 > **Terminology note:** Implemented Prisma models are `Organization` and `OrganizationMember` (`organizationId`).
 
 ## 1. Currently Implemented HTTP Route Handlers
+
+### Public pages
+| Path | Auth | Behavior |
+|---|---|---|
+| `/` | Public | Product homepage and account links. |
+| `/privacy` | Public | Draft privacy notice; must be completed and reviewed before public use. |
+| `/terms` | Public | Draft terms; must be completed and reviewed before public use. |
+| `/data-deletion` | Public | Draft deletion instructions; no self-service deletion endpoint exists. |
+| `/login`, `/register` | Public | Application authentication pages. |
 
 ### System & Application Auth
 | Method | Path | Auth | Behavior |

@@ -1,10 +1,10 @@
 # SocialFusion — System Architecture
 
-**Status:** Aligned v0.4 (26 Dec 2026, `feat/stage-f1-facebook-publishing`) · **Style:** **modular monolith** (single Next.js 16 repository; no microservices).
+**Status:** Architecture notes apply to the consolidated local `main` as of 28 Dec 2026 · **Style:** **modular monolith** (single Next.js 16 repository; no microservices).
 
 This document separates **currently implemented architecture** from **planned future components**.
 
-## 1. Current Implemented Architecture (`feat/stage-f1-facebook-publishing`)
+## 1. Current Implemented Architecture (`main`)
 ```mermaid
 flowchart LR
   U[Browser] -->|HTTP/HTTPS| N[Next.js 16 App Router<br/>UI, Server Actions, Route Handlers]
@@ -21,7 +21,7 @@ flowchart LR
   S --> E
   S --> CL[Cloudinary / Local Dev Media Storage<br/>src/services/media/storage.ts]
   S --> PR[Prisma 7 + @prisma/adapter-pg]
-  PR --> PG[(PostgreSQL — Neon dev / local test)]
+  PR --> PG[(PostgreSQL — Neon application DB / isolated local test DB)]
 ```
 
 ### Auth & Integration Boundaries
@@ -67,7 +67,7 @@ flowchart LR
 | Framework | Next.js 16.4.6 App Router, React 19.3.0, TypeScript strict | Implemented |
 | Styling / UI | Tailwind CSS 4.3.3, Radix/shadcn-style primitives, Lucide, Recharts | Implemented (no charts wired yet) |
 | Forms & Validation | React Hook Form, Zod 4 | Implemented |
-| Database & ORM | Neon PostgreSQL (dev) / Docker PostgreSQL 16 (local test) + Prisma 7.10.1 (`@prisma/adapter-pg`) | Implemented (8 migrations applied on Neon) |
+| Database & ORM | Neon PostgreSQL (configured local target) / isolated local PostgreSQL test DB + Prisma 7.10.1 (`@prisma/adapter-pg`) | Implemented; read-only local migration status is up to date, Production target unverified |
 | Authentication | Auth.js v5 (`next-auth@5.0.0-beta.32`), Credentials (`bcryptjs` cost 12) + Google OAuth, JWT sessions (7-day `maxAge`) | Implemented |
 | Token Encryption | AES-256-GCM (`src/lib/crypto/token-encryption.ts`) with tenant/platform AAD | Implemented |
 | Media Storage | Cloudinary signed REST API + private local dev `.data/media` fallback | Implemented |

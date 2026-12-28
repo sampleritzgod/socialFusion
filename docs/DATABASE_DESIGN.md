@@ -1,6 +1,6 @@
 # SocialFusion — Database Design
 
-**Status:** Aligned v0.5 (27 Dec 2026) · **Database:** PostgreSQL 16 (Neon dev DB / Docker local test DB) · **ORM:** Prisma 7.10.1 (`@prisma/adapter-pg`).  
+**Status:** Aligned to local `main` (28 Dec 2026) · **Database:** Neon application target / isolated local PostgreSQL test DB · **ORM:** Prisma 7.10.1 (`@prisma/adapter-pg`).
 **Source of truth:** [prisma/schema.prisma](../prisma/schema.prisma) and 8 committed migrations:
 1. [20261207000000_init](../prisma/migrations/20261207000000_init/migration.sql)
 2. [20261221000000_enforce_media_post_same_org](../prisma/migrations/20261221000000_enforce_media_post_same_org/migration.sql)
@@ -91,9 +91,9 @@ IDs use `cuid()` strings (`TEXT`). Timestamps use `TIMESTAMP(3)` (UTC).
 14. **`AiDailyQuota`** *(added in `20261226010000_stage_3_ai_content_intelligence`)* — `id`, `organizationId`, `usageDate` (UTC `YYYY-MM-DD`), `requestCount` (default `0`), `createdAt`, `updatedAt`. Unique `(organizationId, usageDate)`; index `(usageDate)`.
 15. **`AiUsageLog`** *(added in `20261226010000_stage_3_ai_content_intelligence`)* — metadata-only log (`id`, `organizationId`, `userId`, `provider`, `model`, `usageDate`, `status`, `inputTokens?`, `outputTokens?`, `errorCode?`, `createdAt`, `finishedAt?`). Never stores prompts or AI response text. Indexes `(organizationId, usageDate)`, `(organizationId, createdAt)`, `(userId)`.
 
-### Schema & Migration Agreement Check (27 Dec 2026)
+### Schema & Migration Agreement Check (28 Dec 2026)
 - `prisma/schema.prisma` matches `20261224010000_stage_f1_facebook_publishing/migration.sql`, `20261226010000_stage_3_ai_content_intelligence/migration.sql`, `20261227010000_stage_4_media_adaptation/migration.sql`, and `20261227020000_stage_5_publishing_engine_hardening/migration.sql`.
-- `npx prisma migrate status` against Neon `neondb` (via `DATABASE_URL_UNPOOLED`): **8 migrations found, "Database schema is up to date!"**
+- A read-only `npx prisma migrate status` against the locally configured Neon target (via direct `DATABASE_URL_UNPOOLED`): **8 migrations found, database schema up to date**. This does not identify or verify the Vercel Production database.
 
 ## 2. Planned Future Schema Additions (Not Implemented Yet)
 | Planned Addition | Purpose | Target Phase |
