@@ -2,36 +2,25 @@ import "server-only";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/generated/prisma/client";
 import { getServerEnv } from "@/config/env";
+import {
+  DatabaseConfigError,
+  normalizeDatabaseUrl,
+  resolveMigrationDatabaseUrl,
+  resolveRuntimeDatabaseUrl,
+} from "@/lib/db-config";
+
+export {
+  DatabaseConfigError,
+  normalizeDatabaseUrl,
+  resolveMigrationDatabaseUrl,
+  resolveRuntimeDatabaseUrl,
+};
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
-const LEGACY_VERIFY_FULL_SSL_MODES = new Set(["prefer", "require", "verify-ca"]);
-
 /**
- * Rewrites ambiguous `pg-connection-string` SSL modes (`prefer`, `require`,
- * `verify-ca`) to explicit `verify-full` unless `uselibpqcompat` is set.
- * Preserves the exact current TLS verification guarantee while eliminating
- * the Node SECURITY WARNING emitted by pg v8 on stderr.
- */
-export function normalizeDatabaseUrl(rawUrl: string): string {
-  try {
-    const parsed = new URL(rawUrl);
-    if (!parsed.searchParams.has("uselibpqcompat")) {
-      const sslMode = parsed.searchParams.get("sslmode")?.toLowerCase();
-      if (sslMode && LEGACY_VERIFY_FULL_SSL_MODES.has(sslMode)) {
-        parsed.searchParams.set("sslmode", "verify-full");
-        return parsed.toString();
-      }
-    }
-    return rawUrl;
-  } catch {
-    return rawUrl;
-  }
-}
-
-/**
- * Prefer the pooled Neon connection for application traffic while retaining
- * DATABASE_URL as a fallback for local and older environment configurations.
+ * Prefer the pooled connection for application traffic while retaining the
+ * fallback URL for direct caller compatibility and local unit tests.
  */
 export function selectRuntimeDatabaseUrl(
   directUrl: string,
@@ -44,9 +33,7 @@ function createClient() {
   const env = getServerEnv();
   const adapter = new PrismaPg(
     {
-      connectionString: normalizeDatabaseUrl(
-        selectRuntimeDatabaseUrl(env.DATABASE_URL, env.DATABASE_URL_POOLED),
-      ),
+      connectionString: normalizeDatabaseUrl(env.RUNTIME_DATABASE_URL),
       max: 10,
       idleTimeoutMillis: 20_000,
       connectionTimeoutMillis: 15_000,

@@ -31,9 +31,13 @@ No variable values are included here. “Present” means present in the local i
 | `AUTH_GOOGLE_ID` | Yes | Yes, Google Web Client ID shape | Local, Preview, Production | Local format okay; client/secret pairing and console settings unverified. |
 | `AUTH_GOOGLE_SECRET` | Yes | Plausible opaque secret; no Stripe-style key prefix | Local, Preview, Production | Cannot verify that it belongs to the configured client. |
 | `AUTH_SECRET` | Yes | Yes; sufficient length and distinct from other configured secrets | Local, Preview, Production | Local value passes basic checks; Production unknown. |
-| `DATABASE_URL` | Yes | Yes; PostgreSQL pooled host | Local; Production runtime | Local Neon connection configured. Vercel Production target unknown. |
-| `DATABASE_URL_POOLED` | No | N/A | Vercel Production runtime | Optional locally; Production should have pooled runtime configuration. |
-| `DATABASE_URL_UNPOOLED` | Yes | Yes; direct PostgreSQL host | Local Prisma migrations | Local direct Neon migration connection configured. Production mapping unknown. |
+| `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` | No | N/A | Vercel Production & Preview runtime | Managed by Vercel Marketplace Prisma Postgres (`prisma-postgres-byzantine-cable`). Primary pooled runtime URL; Preview receives isolated branch URLs. |
+| `SOCIALFUSION_PRODUCTION_DATABASE_URL` | No | N/A | Vercel Production & Preview migrations | Managed by Vercel Marketplace Prisma Postgres. Primary direct TCP URL used by `prisma.config.ts`. |
+| `SOCIALFUSION_PRODUCTION_POSTGRES_URL` | No | N/A | Vercel Production & Preview migrations | Direct TCP fallback alias managed by Vercel integration. |
+| `SOCIALFUSION_PRODUCTION_PRISMA_DATABASE_URL` | No | N/A | Unused | Accelerate protocol (`prisma+postgres://...`); explicitly rejected by `@prisma/adapter-pg` and direct CLI migrations. |
+| `DATABASE_URL` | Yes | Yes; PostgreSQL pooled host | Local dev only | Local Neon connection configured. Do **not** duplicate in Vercel Preview. |
+| `DATABASE_URL_POOLED` | No | N/A | Optional local / legacy Production | Optional locally; superseded by `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` on Vercel. |
+| `DATABASE_URL_UNPOOLED` | Yes | Yes; direct PostgreSQL host | Local Prisma migrations | Local direct Neon migration connection configured. |
 | `META_APP_ID` | Yes | Yes, numeric ID shape | Local, Preview, Production | Local Facebook config present; production console and access status unknown. |
 | `META_APP_SECRET` | Yes | Opaque secret present | Local, Preview, Production | Pairing and production assignment unverified. |
 | `META_GRAPH_API_VERSION` | Yes | Yes, `vN.N` shape | Local, Preview, Production | Local value passes format check. |
@@ -56,7 +60,8 @@ No variable values are included here. “Present” means present in the local i
 - `.env` is ignored and not tracked; `.env.example` is the only tracked env file found. No `.env.local` file was present.
 - A scan across available Git history for common live/test Stripe, Google API, GitHub, AWS, PEM, and OAuth-secret token patterns found no matches. This is a pattern scan, not a guarantee against every secret format.
 - Local Google ID format is valid and the local Google secret does not use the suspected `sk_live_` or `sk_test_` shape. Vercel values could not be checked, so any previously seen console-field mix-up remains unresolved there.
-- Runtime uses `DATABASE_URL_POOLED` when set and falls back to `DATABASE_URL`. Prisma CLI uses direct `DATABASE_URL_UNPOOLED` when set, then `DATABASE_URL`. Keep Production, Preview, and local targets separate.
+- Runtime (`src/lib/db-config.ts` → `src/config/env.ts` → `src/lib/db.ts`) prefers `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` and fails closed if missing in Production (when integration vars exist) or Preview (never falling back to unprefixed/Production variables). Prisma CLI (`prisma.config.ts`) requires a direct non-pooled PostgreSQL URL (`SOCIALFUSION_PRODUCTION_DATABASE_URL` / `_POSTGRES_URL` on Vercel, `DATABASE_URL_UNPOOLED` locally) and refuses pooled or `prisma+postgres://` Accelerate URLs.
+- No automatic Production migration is attached to `npm run build`.
 - No production environment values were pulled into the repository or printed. Vercel CLI reported that login is required; no `vercel env pull` was run.
 
 ## Public website and legal routes
@@ -88,7 +93,7 @@ The currently deployed `socialfusion.in` was observed redirecting `/` to `/login
 ## Release blockers and next steps
 
 1. Sign in to Vercel locally and link the intended project. Inspect Production branch, domain assignments, deployment commit, and environment-variable **names and environments** without displaying or pulling secrets. Confirm Production is set to `main`.
-2. Verify the Vercel Production database is the intended Neon database; confirm pooled runtime and direct migration URLs, backup/restore readiness, and read-only migration status. Do not run migrations until target and backup are verified.
+2. In Vercel (`social-fusion`), confirm the `prisma-postgres-byzantine-cable` (`SOCIALFUSION_PRODUCTION`) integration variables are present in both **Production** and **Preview** (without displaying secrets), verify **no** stale manual `DATABASE_URL*` overrides exist in Preview that could mask Preview DB isolation, confirm backup/restore readiness, and run read-only `npx vercel env run -e production -- npx prisma migrate status` before deciding whether to run `db:deploy`. Do not run migrations until target and backup are verified.
 3. In Google Cloud, verify the Web Client ID/secret pairing, exact production callback `https://socialfusion.in/api/auth/callback/google`, OAuth branding, external audience, verified domain, privacy/terms URLs, and publishing status. Keep Preview credentials appropriately separated.
 4. In Meta, verify Facebook and Instagram product settings, exact production callbacks, permissions, Page test account, and App Review/Advanced Access. Complete a controlled test only after those checks.
 5. Replace every legal placeholder with the actual operator, contact, effective date, provider, retention, and terms information; have the operator review it. Define a monitored deletion request and safe operational process before advertising deletion support.

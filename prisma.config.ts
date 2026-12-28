@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { defineConfig } from "prisma/config";
+import { resolvePrismaConfigDatasourceUrl } from "./src/lib/db-config";
 
 // Prisma 7 disables automatic .env loading when prisma.config.ts is present.
 // Load local `.env` if present (without overriding exported shell vars) so
@@ -12,9 +13,11 @@ if (existsSync(".env")) {
 export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: { path: "prisma/migrations" },
-  // Prisma CLI migrations require a direct Neon connection. Prefer the
-  // explicit direct-URL alias, then use DATABASE_URL as the fallback.
+  // Prisma CLI migrations require a direct (non-pooled) PostgreSQL connection.
+  // Supports Vercel Marketplace Prisma Postgres (`SOCIALFUSION_PRODUCTION_*`)
+  // and local `DATABASE_URL_UNPOOLED`; never falls back to a pooler URL or
+  // from Preview to Production.
   datasource: {
-    url: process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL ?? "",
+    url: resolvePrismaConfigDatasourceUrl(process.env),
   },
 });

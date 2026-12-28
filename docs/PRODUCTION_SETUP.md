@@ -1,22 +1,32 @@
 # SocialFusion — Production Database & OAuth Setup
 
-This guide configures the existing Next.js 16 + Prisma 7 application on Vercel with Neon PostgreSQL and the OAuth integrations already present in the codebase.
+This guide configures the existing Next.js 16 + Prisma 7 application on Vercel with the **Vercel Marketplace Prisma Postgres** integration (`prisma-postgres-byzantine-cable`, prefix `SOCIALFUSION_PRODUCTION`) and the OAuth integrations already present in the codebase.
 
-## 1. Create and connect Neon PostgreSQL
+## 1. Vercel Marketplace Prisma Postgres & environment isolation
 
-Use Neon as the application's PostgreSQL provider. Keep separate Neon databases or branches for Production, Preview, and local development. Do not connect Preview or integration tests to the Production database.
+The Vercel project `social-fusion` is connected to the Marketplace Prisma Postgres resource **`prisma-postgres-byzantine-cable`** with connection name **`SOCIALFUSION_PRODUCTION`**.
 
-1. Create or select the intended Neon project and Production database/branch.
-2. Copy its pooled and direct connection strings from the Neon console into the corresponding Vercel Production environment variables listed below. Do not commit or paste connection strings into chat.
-3. Create a separate Preview database/branch and configure Preview variables independently.
-4. Keep local `.env` pointed at the intended development Neon target. Keep test integration traffic isolated from all application data.
+Configured Vercel integration settings:
+- **Production:** connected (`Create Preview Database`: disabled).
+- **Preview:** connected (`Create Preview Database`: **enabled** — each Preview branch receives its own isolated Preview database injected under the same `SOCIALFUSION_PRODUCTION_*` variable names).
+- **Sensitive credentials:** enabled.
 
-Set Production values as follows:
-- `DATABASE_URL`: direct Neon connection, retained as a required fallback.
-- `DATABASE_URL_POOLED`: pooled Neon connection used by application runtime.
-- `DATABASE_URL_UNPOOLED`: direct Neon connection used by Prisma CLI migrations.
+### Integration variable semantics
 
-The application prefers `DATABASE_URL_POOLED` and falls back to `DATABASE_URL`. `prisma.config.ts` prefers `DATABASE_URL_UNPOOLED` and falls back to `DATABASE_URL`. Local development can use the Neon pooled URL in `DATABASE_URL` and the Neon direct URL in `DATABASE_URL_UNPOOLED`.
+| Variable injected by Vercel | Connection type | Role in SocialFusion |
+|---|---|---|
+| `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` | Pooled TCP (`pooled.db.prisma.io`) | **Runtime traffic** (`@prisma/adapter-pg` in Production & Preview) |
+| `SOCIALFUSION_PRODUCTION_DATABASE_URL` | Direct TCP (`db.prisma.io:5432`) | **Prisma CLI migrations** (`prisma.config.ts`) |
+| `SOCIALFUSION_PRODUCTION_POSTGRES_URL` | Direct TCP alias | Secondary direct migration fallback |
+| `SOCIALFUSION_PRODUCTION_PRISMA_DATABASE_URL` | Accelerate (`prisma+postgres://...`) | **Unused** — rejected by `@prisma/adapter-pg` and direct migrations |
+
+### Resolution and isolation rules (`src/lib/db-config.ts`)
+- **Production (`VERCEL_ENV=production`):** uses `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` for runtime and `SOCIALFUSION_PRODUCTION_DATABASE_URL` (or `_POSTGRES_URL`) for migrations. Never silently runs migrations through a pooled URL or falls back from integration vars to direct/Accelerate URLs.
+- **Preview (`VERCEL_ENV=preview`):** strictly accepts only the isolated Preview `SOCIALFUSION_PRODUCTION_*` variables. **Never** falls back to `DATABASE_URL`, `DATABASE_URL_POOLED`, `DATABASE_URL_UNPOOLED`, or Production credentials. **Do not** manually add unprefixed `DATABASE_URL*` overrides to Preview, as manual variables can mask or collide with the integration's Preview database isolation.
+- **Local development:** continues using standard `DATABASE_URL` / `DATABASE_URL_POOLED` / `DATABASE_URL_UNPOOLED` (for example, local Neon pooled + direct URLs).
+- **Tests:** `tests/helpers/test-db.ts` strictly enforces `localhost`/`127.0.0.1` and a `*_test` database (`socialfusion_test`), refusing any Production or Preview host.
+
+Do not rename, duplicate, or delete the `SOCIALFUSION_PRODUCTION_*` variables managed by Vercel.
 
 ## 2. Apply committed migrations to production
 
@@ -51,13 +61,20 @@ After the migration succeeds, redeploy the Production deployment so it runs with
 
 Add credentials in **Vercel → SocialFusion → Settings → Environment Variables**. Select **Production** for each value. Keep secrets server-side; never use a `NEXT_PUBLIC_` prefix for these variables.
 
-### Neon database
+### Database (managed automatically by Vercel Prisma Postgres)
 
-| Variable | Value |
+Do **not** manually duplicate credentials when the integration is connected. Confirm these variable **names** exist under **Production** and **Preview**:
+
+| Variable | Role |
 |---|---|
-| `DATABASE_URL` | Direct Neon connection as a required fallback |
-| `DATABASE_URL_POOLED` | Pooled Neon connection for application traffic |
-| `DATABASE_URL_UNPOOLED` | Direct Neon connection for Prisma CLI migrations |
+| `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` | Pooled runtime connection (`@prisma/adapter-pg`) |
+| `SOCIALFUSION_PRODUCTION_DATABASE_URL` | Direct TCP connection (Prisma CLI migrations) |
+| `SOCIALFUSION_PRODUCTION_POSTGRES_URL` | Direct TCP fallback alias |
+| `SOCIALFUSION_PRODUCTION_PRISMA_DATABASE_URL` | Accelerate URL (not used by this codebase) |
+
+Local development continues using `DATABASE_URL`, `DATABASE_URL_POOLED`, and `DATABASE_URL_UNPOOLED` in `.env` (never committed).
+
+> Do **not** add `prisma migrate deploy` to the Vercel `build` command. Run migrations intentionally via `npx vercel env run -e production -- npm run db:deploy` after verifying the target database and backup readiness.
 
 ### Application authentication
 

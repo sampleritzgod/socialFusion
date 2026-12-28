@@ -1,6 +1,7 @@
 import "server-only";
 import path from "node:path";
 import { z } from "zod";
+import { resolveRuntimeDatabaseUrl } from "@/lib/db-config";
 
 /**
  * Validated server-side environment. Importing this from a client component
@@ -9,10 +10,16 @@ import { z } from "zod";
  * a configured database or OAuth credentials.
  */
 const serverSchema = z.object({
-  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
-  // Use a pooled Neon URL for application traffic when configured. Prisma CLI
-  // migrations use the direct DATABASE_URL_UNPOOLED alias from prisma.config.ts.
-  DATABASE_URL_POOLED: z.string().min(1).optional(),
+  // Standard local / generic database variables (optional when Vercel integration
+  // variables are provided). Runtime URL resolution enforces pooling and isolation.
+  DATABASE_URL: z.string().optional(),
+  DATABASE_URL_POOLED: z.string().optional(),
+  DATABASE_URL_UNPOOLED: z.string().optional(),
+  // Vercel Marketplace Prisma Postgres integration (`prisma-postgres-byzantine-cable`).
+  SOCIALFUSION_PRODUCTION_DATABASE_URL: z.string().optional(),
+  SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED: z.string().optional(),
+  SOCIALFUSION_PRODUCTION_POSTGRES_URL: z.string().optional(),
+  SOCIALFUSION_PRODUCTION_PRISMA_DATABASE_URL: z.string().optional(),
   AUTH_SECRET: z.string().min(16, "AUTH_SECRET must be at least 16 characters"),
   AUTH_GOOGLE_ID: z.string().optional(),
   AUTH_GOOGLE_SECRET: z.string().optional(),
@@ -37,7 +44,9 @@ const serverSchema = z.object({
   AI_DAILY_REQUEST_LIMIT: z.string().optional(),
 });
 
-export type ServerEnv = z.infer<typeof serverSchema>;
+export type ServerEnv = z.infer<typeof serverSchema> & {
+  RUNTIME_DATABASE_URL: string;
+};
 
 const graphApiVersionSchema = z.string().regex(/^v\d+\.\d+$/);
 const httpUrlSchema = z.string().url().refine((value) => {
@@ -58,16 +67,26 @@ export class IntegrationConfigError extends Error {
 
 let cached: ServerEnv | undefined;
 
+export function parseServerEnv(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): ServerEnv {
+  const parsed = serverSchema.safeParse(env);
+  if (!parsed.success) {
+    const issues = parsed.error.issues
+      .map((i) => `${i.path.join(".")}: ${i.message}`)
+      .join("; ");
+    throw new Error(`Invalid environment configuration — ${issues}`);
+  }
+  const runtimeDb = resolveRuntimeDatabaseUrl(env);
+  return {
+    ...parsed.data,
+    RUNTIME_DATABASE_URL: runtimeDb.url,
+  };
+}
+
 export function getServerEnv(): ServerEnv {
   if (!cached) {
-    const parsed = serverSchema.safeParse(process.env);
-    if (!parsed.success) {
-      const issues = parsed.error.issues
-        .map((i) => `${i.path.join(".")}: ${i.message}`)
-        .join("; ");
-      throw new Error(`Invalid environment configuration — ${issues}`);
-    }
-    cached = parsed.data;
+    cached = parseServerEnv(process.env);
   }
   return cached;
 }
