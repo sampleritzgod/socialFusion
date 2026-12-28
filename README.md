@@ -35,7 +35,7 @@ When unset, the UI shows a clear configuration message and fails closed (`503`) 
 
 ## Production deployment
 
-See [docs/PRODUCTION_SETUP.md](docs/PRODUCTION_SETUP.md) for the Vercel + Prisma Postgres setup, production migration commands, required environment variables, Google OAuth callback, and Meta Facebook/Instagram redirect URIs.
+See [docs/PRODUCTION_SETUP.md](docs/PRODUCTION_SETUP.md) for the Vercel + Neon setup, production migration commands, required environment variables, Google OAuth callback, and Meta Facebook/Instagram redirect URIs.
 
 ## External OAuth Setup (Required for Real Connections)
 1. **Google Cloud OAuth (Application Sign-In):**

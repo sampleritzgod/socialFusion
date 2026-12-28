@@ -10,8 +10,8 @@ import { z } from "zod";
  */
 const serverSchema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
-  // Prisma Postgres on Vercel provides a pooled URL for application traffic.
-  // Prisma CLI migrations continue to use the direct DATABASE_URL.
+  // Use a pooled Neon URL for application traffic when configured. Prisma CLI
+  // migrations use the direct DATABASE_URL_UNPOOLED alias from prisma.config.ts.
   DATABASE_URL_POOLED: z.string().min(1).optional(),
   AUTH_SECRET: z.string().min(16, "AUTH_SECRET must be at least 16 characters"),
   AUTH_GOOGLE_ID: z.string().optional(),

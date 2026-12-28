@@ -12,8 +12,8 @@ if (existsSync(".env")) {
 export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: { path: "prisma/migrations" },
-  // Prisma CLI migrations require a direct connection. Prefer the legacy Neon
-  // direct-URL alias when set; Vercel Prisma Postgres supplies a direct DATABASE_URL.
+  // Prisma CLI migrations require a direct Neon connection. Prefer the
+  // explicit direct-URL alias, then use DATABASE_URL as the fallback.
   datasource: {
     url: process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL ?? "",
   },

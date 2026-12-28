@@ -30,9 +30,8 @@ export function normalizeDatabaseUrl(rawUrl: string): string {
 }
 
 /**
- * Vercel's Prisma Postgres integration supplies a direct DATABASE_URL for
- * Prisma CLI migrations and DATABASE_URL_POOLED for serverless application
- * traffic. Prefer the pooler at runtime, while retaining local/older setups.
+ * Prefer the pooled Neon connection for application traffic while retaining
+ * DATABASE_URL as a fallback for local and older environment configurations.
  */
 export function selectRuntimeDatabaseUrl(
   directUrl: string,
