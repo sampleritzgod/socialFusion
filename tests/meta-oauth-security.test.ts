@@ -10,8 +10,10 @@ import {
 import {
   buildFacebookAuthorizeUrl,
   exchangeFacebookCodeForLongLivedUserToken,
+  FACEBOOK_PUBLISH_SCOPES,
   FACEBOOK_SCOPES,
   fetchManageableFacebookPages,
+  hasFacebookPublishCapability,
   MetaApiError,
   MetaTokenInvalidError,
   verifyFacebookPageAccess,
@@ -19,7 +21,10 @@ import {
 import {
   buildInstagramAuthorizeUrl,
   exchangeInstagramCodeForLongLivedToken,
+  hasInstagramPublishCapability,
+  INSTAGRAM_PUBLISH_SCOPES,
   INSTAGRAM_SCOPES,
+  refreshInstagramLongLivedToken,
   UnsupportedInstagramAccountTypeError,
   verifyInstagramProfessionalProfile,
 } from "@/services/integrations/instagram-oauth";
@@ -123,12 +128,64 @@ describe("Meta OAuth environment configuration & redirect allowlist", () => {
     );
     expect(fbRerequestUrl.searchParams.get("auth_type")).toBe("rerequest");
 
+    const fbPublishUpgradeUrl = new URL(
+      buildFacebookAuthorizeUrl({
+        state: "state-token",
+        codeChallenge: pkce.codeChallenge,
+        includePublishScope: true,
+      }),
+    );
+    expect(fbPublishUpgradeUrl.searchParams.get("scope")).toBe(FACEBOOK_PUBLISH_SCOPES.join(","));
+    expect(fbPublishUpgradeUrl.searchParams.get("auth_type")).toBe("rerequest");
+    expect(
+      hasFacebookPublishCapability({
+        scopes: ["pages_show_list", "pages_read_engagement"],
+        pageTasks: ["CREATE_CONTENT"],
+      }),
+    ).toEqual({ eligible: false, missingScope: true, missingTask: false });
+    expect(
+      hasFacebookPublishCapability({
+        scopes: ["pages_show_list", "pages_manage_posts"],
+        pageTasks: ["ANALYZE"],
+      }),
+    ).toEqual({ eligible: false, missingScope: false, missingTask: true });
+    expect(
+      hasFacebookPublishCapability({
+        scopes: ["pages_show_list", "pages_manage_posts"],
+        pageTasks: ["CREATE_CONTENT", "MANAGE"],
+      }),
+    ).toEqual({ eligible: true, missingScope: false, missingTask: false });
+
     const igUrl = new URL(buildInstagramAuthorizeUrl({ state: "ig-state" }));
     expect(igUrl.origin).toBe("https://www.instagram.com");
     expect(igUrl.pathname).toBe("/oauth/authorize");
     expect(igUrl.searchParams.get("client_id")).toBe("ig-app-789");
-    expect(igUrl.searchParams.get("scope")).toBe(INSTAGRAM_SCOPES.join(","));
+    expect(igUrl.searchParams.get("scope")).toBe(INSTAGRAM_PUBLISH_SCOPES.join(","));
     expect(igUrl.searchParams.get("enable_fb_login")).toBe("0");
+
+    const igReadOnlyUrl = new URL(
+      buildInstagramAuthorizeUrl({ state: "ig-state", includePublishScope: false }),
+    );
+    expect(igReadOnlyUrl.searchParams.get("scope")).toBe(INSTAGRAM_SCOPES.join(","));
+
+    expect(
+      hasInstagramPublishCapability({
+        scopes: ["instagram_business_basic"],
+        accountType: "BUSINESS",
+      }),
+    ).toEqual({ eligible: false, missingScope: true, invalidAccountType: false });
+    expect(
+      hasInstagramPublishCapability({
+        scopes: ["instagram_business_basic", "instagram_business_content_publish"],
+        accountType: "PERSONAL",
+      }),
+    ).toEqual({ eligible: false, missingScope: false, invalidAccountType: true });
+    expect(
+      hasInstagramPublishCapability({
+        scopes: ["instagram_business_basic", "instagram_business_content_publish"],
+        accountType: "CREATOR",
+      }),
+    ).toEqual({ eligible: true, missingScope: false, invalidAccountType: false });
   });
 });
 
@@ -338,5 +395,31 @@ describe("Meta Facebook & Instagram API clients (mocked fetch)", () => {
     await expect(verifyInstagramProfessionalProfile("long-ig", failFetch)).rejects.toBeInstanceOf(
       MetaApiError,
     );
+
+    // Omitting `permissions` in Meta token response must NEVER grant publish scope.
+    const omittedScopeFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ access_token: "short-ig", user_id: "17841400003" }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ access_token: "long-ig-no-pub", expires_in: 5184000 }), {
+          status: 200,
+        }),
+      );
+    const omittedToken = await exchangeInstagramCodeForLongLivedToken("ig-code-2", omittedScopeFetch);
+    expect(omittedToken.grantedScopes).toEqual(["instagram_business_basic"]);
+
+    // Token refresh extends expiry cleanly via graph.instagram.com/refresh_access_token.
+    const refreshFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(JSON.stringify({ access_token: "refreshed-ig", expires_in: 5184000 }), {
+        status: 200,
+      }),
+    );
+    const refreshed = await refreshInstagramLongLivedToken("long-ig", refreshFetch);
+    expect(refreshed.accessToken).toBe("refreshed-ig");
+    expect(refreshed.expiresAt.getTime()).toBeGreaterThan(Date.now() + 50 * 24 * 60 * 60 * 1000);
   });
 });

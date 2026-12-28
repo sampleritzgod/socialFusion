@@ -1,21 +1,24 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Eye, ImageOff, Paperclip, Trash2 } from "lucide-react";
+import { Check, Crop, Eye, ImageOff, Paperclip, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { formatBytes, formatMimeLabel, type MediaItemDTO } from "@/schemas/media";
+import { formatAspectPresetLabel } from "@/schemas/media-adaptation";
 
 /**
  * Reusable media card supporting both library browsing and optional selection
- * mode (ready for the upcoming Posts Composer).
+ * mode (used inside the Publish Composer media picker).
  */
 export function MediaCard({
   item,
   canManage,
+  canAdapt = false,
   onPreview,
+  onRequestAdapt,
   onRequestDelete,
   selectionMode = false,
   selected = false,
@@ -23,13 +26,16 @@ export function MediaCard({
 }: {
   item: MediaItemDTO;
   canManage: boolean;
+  canAdapt?: boolean;
   onPreview: (item: MediaItemDTO) => void;
+  onRequestAdapt?: (item: MediaItemDTO) => void;
   onRequestDelete?: (item: MediaItemDTO) => void;
   selectionMode?: boolean;
   selected?: boolean;
   onToggleSelect?: (item: MediaItemDTO) => void;
 }) {
   const [imgError, setImgError] = useState(false);
+  const presetLabel = formatAspectPresetLabel(item.aspectPreset);
 
   return (
     <Card
@@ -64,10 +70,15 @@ export function MediaCard({
           )}
         </button>
 
-        <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-1.5">
+        <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-wrap items-center gap-1.5 pr-10">
           <Badge variant="outline" className="bg-card/90 text-[10px] backdrop-blur-sm">
             {formatMimeLabel(item.mimeType)}
           </Badge>
+          {presetLabel ? (
+            <Badge variant="secondary" className="bg-card/90 text-[10px] backdrop-blur-sm">
+              {presetLabel}
+            </Badge>
+          ) : null}
           {item.attachedPostCount > 0 ? (
             <Badge variant="default" className="gap-1 bg-card/90 text-[10px] backdrop-blur-sm">
               <Paperclip className="size-2.5" aria-hidden />
@@ -104,7 +115,7 @@ export function MediaCard({
 
         <p className="text-[11px] text-muted-foreground tabular-nums">{item.createdAtLabel}</p>
 
-        <div className="mt-auto flex items-center gap-1.5 border-t border-border pt-2.5">
+        <div className="mt-auto flex flex-wrap items-center gap-1.5 border-t border-border pt-2.5">
           <Button
             type="button"
             variant="outline"
@@ -115,16 +126,30 @@ export function MediaCard({
             <Eye className="size-3.5" aria-hidden />
             Preview
           </Button>
+          {!selectionMode && canAdapt && onRequestAdapt ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="h-8 shrink-0 text-xs"
+              aria-label={`Adapt ${item.name}`}
+              onClick={() => onRequestAdapt(item)}
+            >
+              <Crop className="size-3.5" aria-hidden />
+              Adapt
+            </Button>
+          ) : null}
           {canManage && onRequestDelete ? (
             <Button
               type="button"
               variant="ghost"
-              size="icon"
-              className="size-8 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+              size="sm"
+              className="h-8 shrink-0 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
               aria-label={`Delete ${item.name}`}
               onClick={() => onRequestDelete(item)}
             >
               <Trash2 className="size-3.5" aria-hidden />
+              Delete
             </Button>
           ) : null}
         </div>

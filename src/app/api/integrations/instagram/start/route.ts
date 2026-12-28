@@ -20,7 +20,12 @@ export async function GET(request: NextRequest) {
   }
 
   const intentParam = request.nextUrl.searchParams.get("intent");
-  const intent = intentParam === "reconnect" ? "reconnect" : "connect";
+  const intent =
+    intentParam === "publish_upgrade"
+      ? "publish_upgrade"
+      : intentParam === "reconnect"
+        ? "reconnect"
+        : "connect";
 
   const { stateToken } = await createOAuthState(getDb(), {
     provider: "INSTAGRAM",
@@ -30,7 +35,10 @@ export async function GET(request: NextRequest) {
     returnTo: "/accounts",
   });
 
-  const authorizeUrl = buildInstagramAuthorizeUrl({ state: stateToken });
+  const authorizeUrl = buildInstagramAuthorizeUrl({
+    state: stateToken,
+    includePublishScope: true,
+  });
   const response = NextResponse.redirect(authorizeUrl);
   response.cookies.set(`${OAUTH_NONCE_COOKIE}_ig`, stateToken, {
     httpOnly: true,

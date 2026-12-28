@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, Paperclip, Trash2 } from "lucide-react";
+import { Crop, Download, Paperclip, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,23 +12,29 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { formatBytes, formatMimeLabel, type MediaItemDTO } from "@/schemas/media";
+import { formatAspectPresetLabel } from "@/schemas/media-adaptation";
 
 export function MediaPreviewDialog({
   item,
   open,
   onOpenChange,
   canManage,
+  canAdapt = false,
+  onRequestAdapt,
   onRequestDelete,
 }: {
   item: MediaItemDTO | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   canManage: boolean;
+  canAdapt?: boolean;
+  onRequestAdapt?: (item: MediaItemDTO) => void;
   onRequestDelete: (item: MediaItemDTO) => void;
 }) {
   if (!item) return null;
 
   const isInUse = item.attachedPostCount > 0;
+  const presetLabel = formatAspectPresetLabel(item.aspectPreset);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -36,7 +42,7 @@ export function MediaPreviewDialog({
         <DialogHeader>
           <DialogTitle className="truncate pr-6">{item.name}</DialogTitle>
           <DialogDescription>
-            Image details and authenticated preview for your active workspace.
+            Image details and preview for your business.
           </DialogDescription>
         </DialogHeader>
 
@@ -53,6 +59,9 @@ export function MediaPreviewDialog({
           <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
               <Badge variant="outline">{formatMimeLabel(item.mimeType)}</Badge>
+              {presetLabel ? (
+                <Badge variant="secondary">Adapted · {presetLabel}</Badge>
+              ) : null}
               <Badge variant={item.storageProvider === "cloudinary" ? "success" : "muted"}>
                 {item.storageProvider === "cloudinary" ? "Cloudinary" : "Local dev storage"}
               </Badge>
@@ -105,7 +114,20 @@ export function MediaPreviewDialog({
               </Button>
             ) : null}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {canAdapt && onRequestAdapt ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  onOpenChange(false);
+                  onRequestAdapt(item);
+                }}
+              >
+                <Crop className="size-4" aria-hidden />
+                Adapt image
+              </Button>
+            ) : null}
             <Button asChild variant="secondary">
               <a href={`${item.fileUrl}?download=1`} download={item.name}>
                 <Download className="size-4" aria-hidden />

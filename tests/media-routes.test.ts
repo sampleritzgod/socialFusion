@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   getWorkspaceMediaById: vi.fn(),
   deleteWorkspaceMedia: vi.fn(),
   readWorkspaceMediaFile: vi.fn(),
+  adaptWorkspaceMedia: vi.fn(),
 }));
 
 vi.mock("next/cache", () => ({
@@ -33,14 +34,17 @@ vi.mock("@/services/media/media-service", async (importOriginal) => {
     getWorkspaceMediaById: mocks.getWorkspaceMediaById,
     deleteWorkspaceMedia: mocks.deleteWorkspaceMedia,
     readWorkspaceMediaFile: mocks.readWorkspaceMediaFile,
+    adaptWorkspaceMedia: mocks.adaptWorkspaceMedia,
   };
 });
 
 import { GET as listGet, POST as uploadPost } from "@/app/api/media/route";
 import { DELETE as mediaDelete, GET as mediaGet } from "@/app/api/media/[id]/route";
 import { GET as fileGet } from "@/app/api/media/[id]/file/route";
+import { POST as adaptPost } from "@/app/api/media/[id]/adapt/route";
 import { proxy } from "@/proxy";
 import { MAX_MEDIA_BYTES } from "@/schemas/media";
+import { ImageProcessingError } from "@/services/media/image-processor";
 import { MediaInUseError } from "@/services/media/media-service";
 import { MediaStorageConfigError } from "@/services/media/storage";
 import { TenantNotFoundError } from "@/lib/tenant";
@@ -164,5 +168,51 @@ describe("media API route handlers", () => {
     expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(res.headers.get("Content-Security-Policy")).toBe("default-src 'none'; sandbox");
     expect(res.headers.get("Cache-Control")).toContain("private");
+  });
+
+  it("handles POST /api/media/[id]/adapt auth, RBAC, validation errors, 404, 503, and 201", async () => {
+    const adaptReq = (body: unknown = { preset: "square" }) =>
+      new NextRequest("http://localhost:3000/api/media/m_1/adapt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const ctx = { params: Promise.resolve({ id: "m_1" }) };
+
+    mocks.getApiTenantContext.mockResolvedValueOnce(null);
+    expect((await adaptPost(adaptReq(), ctx)).status).toBe(401);
+
+    mocks.getApiTenantContext.mockResolvedValueOnce(VIEWER);
+    expect((await adaptPost(adaptReq(), ctx)).status).toBe(403);
+
+    mocks.getApiTenantContext.mockResolvedValueOnce(EDITOR);
+    mocks.adaptWorkspaceMedia.mockRejectedValueOnce(
+      new ImageProcessingError("invalid_crop", "Crop out of bounds."),
+    );
+    expect((await adaptPost(adaptReq(), ctx)).status).toBe(400);
+
+    mocks.getApiTenantContext.mockResolvedValueOnce(OWNER);
+    mocks.adaptWorkspaceMedia.mockRejectedValueOnce(new TenantNotFoundError("Media"));
+    expect((await adaptPost(adaptReq(), ctx)).status).toBe(404);
+
+    mocks.getApiTenantContext.mockResolvedValueOnce(OWNER);
+    mocks.adaptWorkspaceMedia.mockRejectedValueOnce(new MediaStorageConfigError("Missing config"));
+    expect((await adaptPost(adaptReq(), ctx)).status).toBe(503);
+
+    mocks.getApiTenantContext.mockResolvedValueOnce(EDITOR);
+    mocks.adaptWorkspaceMedia.mockResolvedValueOnce({
+      id: "media_adapted_1",
+      name: "hero-square.png",
+      sourceMediaId: "m_1",
+      aspectPreset: "square",
+    });
+    const okRes = await adaptPost(adaptReq({ preset: "square", offsetX: 0.5, offsetY: 0.5 }), ctx);
+    expect(okRes.status).toBe(201);
+    expect(okRes.headers.get("Cache-Control")).toContain("no-store");
+    expect((await okRes.json()).item).toMatchObject({
+      id: "media_adapted_1",
+      sourceMediaId: "m_1",
+      aspectPreset: "square",
+    });
   });
 });

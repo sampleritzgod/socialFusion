@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { MediaView } from "@/features/media/media-view";
 import MediaLoading from "./loading";
 
-export const metadata = { title: "Media Library" };
+export const metadata = { title: "Media" };
 
 export default function MediaPage() {
   return (

@@ -35,11 +35,13 @@ export function MediaUploadZone({
   fileInputRef,
   onUploaded,
   onError,
+  compact = false,
 }: {
   disabled: boolean;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
   onUploaded: (item: MediaItemDTO) => void;
   onError: (message: string) => void;
+  compact?: boolean;
 }) {
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -132,10 +134,15 @@ export function MediaUploadZone({
       }}
       onDrop={handleDrop}
       className={cn(
-        "sf-card-surface rounded-2xl border border-dashed px-5 py-6 transition-[border-color,background-color] duration-150",
+        "border border-dashed transition-[border-color,background-color] duration-150",
+        compact
+          ? "rounded-xl px-3.5 py-2.5"
+          : "sf-card-surface rounded-2xl px-5 py-6",
         dragging
           ? "border-primary bg-accent/60 dark:border-[#5EBE97] dark:bg-[#103227]/60"
-          : "border-border bg-card",
+          : compact
+            ? "border-border bg-secondary/20"
+            : "border-border bg-card",
         (disabled || uploading) && "opacity-90",
       )}
     >
@@ -152,21 +159,45 @@ export function MediaUploadZone({
         }}
       />
 
-      <div className="flex flex-col items-center gap-3 text-center sm:flex-row sm:justify-between sm:text-left">
-        <div className="flex flex-col items-center gap-3 sm:flex-row">
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground ring-1 ring-inset ring-primary/15 dark:text-[#5EBE97] dark:ring-[#5EBE97]/25">
-            <UploadCloud className="size-5" aria-hidden />
+      <div
+        className={cn(
+          "flex items-center gap-3",
+          compact
+            ? "flex-row justify-between text-left"
+            : "flex-col text-center sm:flex-row sm:justify-between sm:text-left",
+        )}
+      >
+        <div
+          className={cn(
+            "flex min-w-0 items-center",
+            compact ? "flex-row gap-2.5" : "flex-col gap-3 sm:flex-row",
+          )}
+        >
+          <span
+            className={cn(
+              "flex shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground ring-1 ring-inset ring-primary/15 dark:text-[#5EBE97] dark:ring-[#5EBE97]/25",
+              compact ? "size-8 rounded-lg" : "size-11",
+            )}
+          >
+            <UploadCloud className={compact ? "size-4" : "size-5"} aria-hidden />
           </span>
-          <div className="space-y-0.5">
-            <p className="text-sm font-semibold text-foreground">
+          <div className="min-w-0 space-y-0.5">
+            <p
+              className={cn(
+                "truncate font-semibold text-foreground",
+                compact ? "text-xs" : "text-sm",
+              )}
+            >
               {uploading && activeFileName
                 ? `Uploading ${activeFileName}…`
                 : dragging
                   ? "Drop image to upload"
-                  : "Drag and drop an image here"}
+                  : compact
+                    ? "Upload image"
+                    : "Drag and drop an image here"}
             </p>
-            <p className="text-xs text-muted-foreground">
-              JPEG, PNG, or WebP up to 10 MB. SVG uploads are not supported.
+            <p className={cn("text-muted-foreground", compact ? "text-[11px]" : "text-xs")}>
+              {compact ? "JPEG, PNG, or WebP up to 10 MB." : "JPEG, PNG, or WebP up to 10 MB. SVG uploads are not supported."}
             </p>
           </div>
         </div>
@@ -174,15 +205,16 @@ export function MediaUploadZone({
         <Button
           type="button"
           variant="outline"
+          size={compact ? "sm" : "default"}
           disabled={disabled || uploading}
           onClick={() => fileInputRef.current?.click()}
         >
-          {uploading ? `Uploading ${progress}%` : "Choose file"}
+          {uploading ? `Uploading ${progress}%` : compact ? "Upload" : "Choose file"}
         </Button>
       </div>
 
       {uploading ? (
-        <div className="mt-4 space-y-1.5">
+        <div className={compact ? "mt-2.5 space-y-1" : "mt-4 space-y-1.5"}>
           <div
             role="progressbar"
             aria-label="Upload progress"

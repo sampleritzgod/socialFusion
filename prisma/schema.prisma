@@ -76,6 +76,33 @@ enum ApprovalDecision {
   REJECTED
 }
 
+enum PublishAttemptStatus {
+  CLAIMED
+  SUCCEEDED
+  FAILED
+  UNCERTAIN
+}
+
+enum PublishRetryClass {
+  NONE
+  TRANSIENT
+  RATE_LIMITED
+  AUTH_REQUIRED
+  PERMANENT
+  UNCERTAIN
+}
+
+enum PublishIdempotencyStatus {
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum AiRequestStatus {
+  RESERVED
+  SUCCEEDED
+  FAILED
+}
+
 // ───────────── Identity & tenancy ─────────────
 
 model User {
@@ -97,6 +124,8 @@ model User {
   approvalsRequested Approval[]           @relation("ApprovalRequester")
   approvalsReviewed  Approval[]           @relation("ApprovalReviewer")
   connectedAccounts  SocialAccount[]
+  updatedBrandVoices BrandVoice[]         @relation("BrandVoiceUpdater")
+  aiUsageLogs        AiUsageLog[]
 }
 
 model AuthAccount {
@@ -149,8 +178,13 @@ model Organization {
   posts           Post[]
   postTargets     PostTarget[]
   media           Media[]
-  approvals       Approval[]
-  analytics       AnalyticsSnapshot[]
+  approvals                 Approval[]
+  publishAttempts           PublishAttempt[]
+  publishIdempotencyRecords PublishIdempotencyRecord[]
+  analytics                 AnalyticsSnapshot[]
+  brandVoice                BrandVoice?
+  aiDailyQuotas   AiDailyQuota[]
+  aiUsageLogs     AiUsageLog[]
 }
 
 model OrganizationMember {
@@ -183,6 +217,7 @@ model SocialAccount {
   accountType    String?
   status         SocialAccountStatus @default(ACTIVE)
   scopes         String[]
+  pageTasks      String[]            @default([])
   connectedById  String?
 
   // OAuth credentials. These columns store ENCRYPTED payloads only (AES-256-GCM).
@@ -227,7 +262,9 @@ model Post {
   author       User         @relation("PostAuthor", fields: [authorId], references: [id], onDelete: Restrict)
   targets      PostTarget[]
   media        Media[]
-  approvals    Approval[]
+  approvals                 Approval[]
+  publishAttempts           PublishAttempt[]
+  publishIdempotencyRecords PublishIdempotencyRecord[]
 
   @@unique([organizationId, id])
   @@index([organizationId, status, scheduledAt])
@@ -256,16 +293,71 @@ model PostTarget {
   // Composite relations guarantee the post and account belong to the same org.
   post          Post          @relation(fields: [organizationId, postId], references: [organizationId, id], onDelete: Cascade)
   socialAccount SocialAccount @relation(fields: [organizationId, socialAccountId], references: [organizationId, id], onDelete: Restrict)
+  publishAttempts PublishAttempt[]
 
   @@unique([postId, socialAccountId])
+  @@unique([organizationId, id])
   @@index([organizationId, status])
   @@index([socialAccountId])
+}
+
+model PublishAttempt {
+  id                String               @id @default(cuid())
+  organizationId    String
+  postId            String
+  postTargetId      String
+  attemptNumber     Int
+  idempotencyKey    String               @unique
+  status            PublishAttemptStatus @default(CLAIMED)
+  retryClass        PublishRetryClass    @default(NONE)
+  providerErrorCode String?
+  errorMessage      String?
+  platformPostId        String?
+  platformPostUrl       String?
+  responseMeta          Json?
+  requestIdempotencyKey String?
+  dispatchedAt          DateTime?
+  leaseExpiresAt        DateTime?
+  startedAt             DateTime             @default(now())
+  finishedAt            DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  post         Post         @relation(fields: [organizationId, postId], references: [organizationId, id], onDelete: Cascade)
+  postTarget   PostTarget   @relation(fields: [organizationId, postTargetId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([postTargetId, attemptNumber])
+  @@index([organizationId, postId])
+  @@index([organizationId, postTargetId, startedAt])
+  @@index([organizationId, status, leaseExpiresAt])
+  @@index([organizationId, requestIdempotencyKey])
+}
+
+model PublishIdempotencyRecord {
+  id             String                   @id @default(cuid())
+  organizationId String
+  postId         String
+  idempotencyKey String
+  payloadHash    String
+  status         PublishIdempotencyStatus @default(IN_PROGRESS)
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+  completedAt    DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  post         Post         @relation(fields: [organizationId, postId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, postId])
 }
 
 model Media {
   id             String    @id @default(cuid())
   organizationId String
   uploadedById   String?
+  /// Optional link to the original asset when this record is an adapted derivative.
+  sourceMediaId  String?
+  /// Aspect-ratio preset used to generate a derivative (e.g. "square", "portrait").
+  aspectPreset   String?
   /// Cloudinary identifiers (storage is integration-ready, not wired yet).
   publicId       String    @unique
   url            String
@@ -281,10 +373,13 @@ model Media {
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   uploadedBy   User?        @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  sourceMedia  Media?       @relation("MediaDerivatives", fields: [sourceMediaId], references: [id], onDelete: SetNull)
+  derivatives  Media[]      @relation("MediaDerivatives")
   posts        Post[]
 
   @@unique([organizationId, id])
   @@index([organizationId, createdAt])
+  @@index([organizationId, sourceMediaId])
 }
 
 model Approval {
@@ -329,4 +424,65 @@ model AnalyticsSnapshot {
 
   @@unique([socialAccountId, date])
   @@index([organizationId, date])
+}
+
+// ───────────── AI Content Intelligence (Stage 3) ─────────────
+
+model BrandVoice {
+  id                  String   @id @default(cuid())
+  organizationId      String   @unique
+  businessDescription String?
+  industry            String?
+  targetAudience      String?
+  preferredTone       String?
+  preferredLanguage   String   @default("English")
+  defaultCallToAction String?
+  preferredKeywords   String[] @default([])
+  avoidWords          String[] @default([])
+  updatedById         String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  updatedBy    User?        @relation("BrandVoiceUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, id])
+}
+
+model AiDailyQuota {
+  id             String   @id @default(cuid())
+  organizationId String
+  /// UTC calendar date key (`YYYY-MM-DD`).
+  usageDate      String
+  requestCount   Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, usageDate])
+  @@index([usageDate])
+}
+
+/// Metadata-only usage ledger. Never stores raw prompts or AI response text.
+model AiUsageLog {
+  id             String          @id @default(cuid())
+  organizationId String
+  userId         String
+  provider       String
+  model          String
+  usageDate      String
+  status         AiRequestStatus @default(RESERVED)
+  inputTokens    Int?
+  outputTokens   Int?
+  errorCode      String?
+  createdAt      DateTime        @default(now())
+  finishedAt     DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, usageDate])
+  @@index([organizationId, createdAt])
+  @@index([userId])
 }

@@ -41,6 +41,7 @@ import {
 } from "@/features/posts/post-status-badge";
 import { PlatformIcon } from "@/features/social-accounts/platform-icon";
 import { cn } from "@/lib/utils";
+import type { AiQuotaStatusDTO } from "@/schemas/ai";
 import type { MediaItemDTO } from "@/schemas/media";
 import type {
   EligibleSocialAccountDTO,
@@ -68,7 +69,7 @@ const STATUS_TABS: { value: "all" | PostStatusValue; label: string }[] = [
   { value: "PENDING_APPROVAL", label: "Pending" },
   { value: "APPROVED", label: "Approved" },
   { value: "REJECTED", label: "Rejected" },
-  { value: "SCHEDULED", label: "Scheduled" },
+  { value: "PUBLISHED", label: "Published" },
 ];
 
 const EDITABLE_STATUSES: readonly PostStatusValue[] = ["DRAFT", "REJECTED", "APPROVED"];
@@ -92,6 +93,11 @@ export function CalendarClient({
   canCreate,
   canManage,
   canApprove,
+  canPublish,
+  canUploadMedia = false,
+  mediaStorageConfigured = false,
+  aiConfigured = false,
+  initialAiQuota = null,
   roleLabel,
 }: {
   initialPosts: PostItemDTO[];
@@ -102,6 +108,11 @@ export function CalendarClient({
   canCreate: boolean;
   canManage: boolean;
   canApprove: boolean;
+  canPublish: boolean;
+  canUploadMedia?: boolean;
+  mediaStorageConfigured?: boolean;
+  aiConfigured?: boolean;
+  initialAiQuota?: AiQuotaStatusDTO | null;
   roleLabel: string;
 }) {
   const router = useRouter();
@@ -124,6 +135,13 @@ export function CalendarClient({
   if (prevInitialPosts !== initialPosts) {
     setPrevInitialPosts(initialPosts);
     setPosts(initialPosts);
+  }
+
+  const [prevWorkspaceMedia, setPrevWorkspaceMedia] = useState(workspaceMedia);
+  const [mediaItems, setMediaItems] = useState<MediaItemDTO[]>(workspaceMedia);
+  if (prevWorkspaceMedia !== workspaceMedia) {
+    setPrevWorkspaceMedia(workspaceMedia);
+    setMediaItems(workspaceMedia);
   }
 
   const [statusFilter, setStatusFilter] = useState<"all" | PostStatusValue>("all");
@@ -224,12 +242,14 @@ export function CalendarClient({
     setComposerOpen(true);
   }
 
-  function handleSaved(saved: PostItemDTO, mode: "created" | "updated") {
+  function handleSaved(saved: PostItemDTO, mode: "created" | "updated" | "submitted") {
     setErrorMessage(null);
     setSuccessMessage(
-      mode === "created"
-        ? `Saved draft "${saved.title ?? "Untitled draft"}".`
-        : `Updated "${saved.title ?? "Untitled draft"}" (saved as Draft).`,
+      mode === "submitted"
+        ? `Submitted "${saved.title ?? "Untitled draft"}" for approval.`
+        : mode === "created"
+          ? `Saved draft "${saved.title ?? "Untitled draft"}".`
+          : `Updated "${saved.title ?? "Untitled draft"}" (saved as Draft).`,
     );
     setPosts((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
     if (detailPost?.id === saved.id) {
@@ -244,11 +264,24 @@ export function CalendarClient({
     router.refresh();
   }
 
+  function handleDraftPersisted(saved: PostItemDTO) {
+    setPosts((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
+    if (detailPost?.id === saved.id) {
+      setDetailPost(saved);
+    }
+    router.refresh();
+  }
+
   function handleWorkflowUpdated(updated: PostItemDTO, notice: string) {
     setErrorMessage(null);
     setSuccessMessage(notice);
     setPosts((prev) => [updated, ...prev.filter((p) => p.id !== updated.id)]);
     setDetailPost(updated);
+    router.refresh();
+  }
+
+  function handleMediaUploaded(item: MediaItemDTO) {
+    setMediaItems((prev) => [item, ...prev.filter((m) => m.id !== item.id)]);
     router.refresh();
   }
 
@@ -283,13 +316,13 @@ export function CalendarClient({
     <>
       <div className="sf-enter">
         <PageHeader
-          title="Content Calendar"
-          description="View and organize workspace posts by editorial planning date. Planning dates do not schedule or publish automatically."
+          title="Calendar"
+          description="Organize posts by target date. Planning dates do not auto-publish."
           actions={
             canCreate ? (
               <Button type="button" onClick={() => openNewComposer(selectedDateKey)}>
                 <Plus className="size-4" aria-hidden />
-                New draft
+                Create post
               </Button>
             ) : (
               <Badge variant="muted" className="gap-1.5 py-1 text-xs capitalize">
@@ -576,17 +609,6 @@ export function CalendarClient({
                     {selectedDatePosts.length === 1 ? "planned post" : "planned posts"}
                   </CardDescription>
                 </div>
-                {canCreate ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => openNewComposer(selectedDateKey)}
-                  >
-                    <Plus className="size-3.5" aria-hidden />
-                    Add
-                  </Button>
-                ) : null}
               </div>
             </CardHeader>
 
@@ -759,8 +781,14 @@ export function CalendarClient({
         editingPost={editingPost}
         defaultPlannedDateKey={defaultPlannedDateKey}
         eligibleAccounts={eligibleAccounts}
-        workspaceMedia={workspaceMedia}
+        workspaceMedia={mediaItems}
         onSaved={handleSaved}
+        onDraftPersisted={handleDraftPersisted}
+        canUploadMedia={canUploadMedia}
+        mediaStorageConfigured={mediaStorageConfigured}
+        onMediaUploaded={handleMediaUploaded}
+        aiConfigured={aiConfigured}
+        initialAiQuota={initialAiQuota}
       />
 
       <PostDetailDialog
@@ -776,6 +804,7 @@ export function CalendarClient({
         }
         canDelete={detailPost ? canDeletePost(detailPost) : false}
         canApprove={canApprove}
+        canPublish={canPublish}
         onEdit={openEditComposer}
         onDelete={(post) => {
           setDeleteError(null);
@@ -797,8 +826,8 @@ export function CalendarClient({
           <DialogHeader>
             <DialogTitle>Delete &ldquo;{deleteTarget?.title ?? "Untitled draft"}&rdquo;?</DialogTitle>
             <DialogDescription>
-              This permanently removes this post and its account target links. Any attached images
-              in your Media Library will be preserved.
+              This permanently removes this post and its channel links. Attached images remain in
+              your Media tab.
             </DialogDescription>
           </DialogHeader>
 

@@ -12,19 +12,10 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
   // to request time so it is never prerendered or shared across visitors.
   await connection();
   const user = await requireUser();
-  const [{ memberships, active }, authMethods] = await Promise.all([
+  const [{ active }, authMethods] = await Promise.all([
     getOrgContext(),
     getUserAuthMethods(getDb(), user.id),
   ]);
-
-  const workspaces = memberships.map((m) => ({
-    id: m.organization.id,
-    name: m.organization.name,
-    role: m.role,
-  }));
-  const activeWorkspace = active
-    ? { name: active.organization.name, role: active.role, count: memberships.length }
-    : null;
 
   return (
     <div className="flex h-dvh overflow-hidden bg-background">
@@ -34,17 +25,17 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
       >
         Skip to content
       </a>
-      <Sidebar workspaces={workspaces} activeWorkspaceId={active?.organization.id ?? null} />
+      <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar
           user={{ name: user.name, email: user.email }}
-          workspaces={workspaces}
-          activeWorkspaceId={active?.organization.id ?? null}
-          activeWorkspace={activeWorkspace}
+          businessName={active?.organization.name ?? null}
           authMethods={{ ...authMethods, googleConfigured: isGoogleAuthConfigured() }}
         />
-        <main id="main" className="sf-ambient-canvas flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[1360px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{children}</div>
+        <main id="main" className="flex-1 overflow-y-auto bg-background">
+          <div className="mx-auto w-full max-w-[1280px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+            {children}
+          </div>
         </main>
       </div>
     </div>

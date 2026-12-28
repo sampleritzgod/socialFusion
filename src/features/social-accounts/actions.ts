@@ -13,6 +13,8 @@ import {
   verifySocialAccountSchema,
 } from "@/schemas/social-account";
 import {
+  FACEBOOK_PUBLISH_REQUIRED_SCOPE,
+  FACEBOOK_PUBLISH_REQUIRED_TASK,
   MetaApiError,
   verifyFacebookPageAccess,
   type DiscoveredFacebookPage,
@@ -63,7 +65,7 @@ async function resolveManageContext() {
 
 type PendingFacebookPayload = {
   scopes: string[];
-  intent: "connect" | "reconnect";
+  intent: "connect" | "reconnect" | "publish_upgrade";
   pages: DiscoveredFacebookPage[];
 };
 
@@ -133,6 +135,21 @@ export async function confirmFacebookPageAction(
     return { message: "The selected Facebook Page is not authorized in this session." };
   }
 
+  if (payload.intent === "publish_upgrade") {
+    if (!payload.scopes.includes(FACEBOOK_PUBLISH_REQUIRED_SCOPE)) {
+      return {
+        message:
+          "Facebook did not grant pages_manage_posts permission. Your existing connection was preserved unchanged. Try enabling publishing again and approve the posting permission.",
+      };
+    }
+    if (!selectedPage.tasks.includes(FACEBOOK_PUBLISH_REQUIRED_TASK)) {
+      return {
+        message:
+          "Your Facebook role on this Page does not include CREATE_CONTENT capability required for publishing. Your existing connection was preserved unchanged.",
+      };
+    }
+  }
+
   try {
     // Verify the Page directly with Meta Graph API before marking it connected.
     const verified = await verifyFacebookPageAccess(
@@ -151,11 +168,12 @@ export async function confirmFacebookPageAction(
         avatarUrl: verified.avatarUrl,
         accountType: verified.category ?? "PAGE",
         scopes: payload.scopes,
+        pageTasks: selectedPage.tasks,
         accessToken: selectedPage.pageAccessToken,
         // Long-lived Page tokens issued via a long-lived user token do not carry a fixed expiry.
         tokenExpiresAt: null,
       },
-      { intent: payload.intent === "reconnect" ? "reconnect" : "connect" },
+      { intent: payload.intent === "connect" ? "connect" : "reconnect" },
     );
   } catch (error) {
     if (error instanceof DuplicateSocialAccountError) {
@@ -169,7 +187,11 @@ export async function confirmFacebookPageAction(
   }
 
   revalidateAccountPages();
-  redirect("/accounts?connected=facebook");
+  redirect(
+    payload.intent === "publish_upgrade"
+      ? "/accounts?connected=facebook_publish"
+      : "/accounts?connected=facebook",
+  );
 }
 
 export async function cancelFacebookPageSelectionAction() {

@@ -1,120 +1,83 @@
 # SocialFusion — API & Server Action Design
 
-**Status:** Aligned Draft v0.2 (21 Dec 2026).  
-This document clearly distinguishes **currently implemented endpoints/actions on `main`** from **planned MVP endpoints** and **deferred endpoints**.
+**Status:** Aligned v0.3 (26 Dec 2026, `feat/stage-f1-facebook-publishing`).  
+All implemented endpoints enforce session auth (`401`), verified `OrganizationMember` scope (`404` for foreign IDs), RBAC (`403`), Zod validation (`400`/`422`), and `Cache-Control: private, no-store, max-age=0` headers.
 
-> **Terminology note:** Path sketches below retain `/workspaces/{organizationId}/...` for readability, but the implemented Prisma models are **`Organization`** and **`OrganizationMember`** (`organizationId`), not `Workspace`/`Membership`.
+> **Terminology note:** Implemented Prisma models are `Organization` and `OrganizationMember` (`organizationId`).
 
-## 1. Currently Implemented Endpoints & Server Actions (`main`)
+## 1. Currently Implemented HTTP Route Handlers
 
-### HTTP Route Handlers
+### System & Application Auth
 | Method | Path | Auth | Behavior |
 |---|---|---|---|
-| `GET` | `/api/health` | Public | Liveness only (`{ "status": "ok" }`). Does **not** touch PostgreSQL or Redis. |
-| `GET`, `POST` | `/api/auth/[...nextauth]` | Auth.js v5 | Credentials sign-in, session lookup, CSRF token, sign-out (`src/app/api/auth/[...nextauth]/route.ts`). |
+| `GET` | `/api/health` | Public | Liveness only (`{ "status": "ok" }`). |
+| `GET`, `POST` | `/api/auth/[...nextauth]` | Auth.js v5 | Credentials & Google OAuth sign-in, session lookup, CSRF token, sign-out. |
 
-### Server Actions (Next.js App Router)
+### Social Channel OAuth Integrations
+| Method | Path | Permission | Behavior |
+|---|---|---|---|
+| `GET` | `/api/integrations/facebook/start` | `account:manage` | Starts Facebook Login OAuth (PKCE S256, `OAuthState`). Supports `intent=connect\|reconnect\|publish_upgrade` (`publish_upgrade` requests `pages_manage_posts` with `auth_type=rerequest`). |
+| `GET` | `/api/integrations/facebook/callback` | `account:manage` | Validates state/nonce, exchanges long-lived user token, checks granted scopes (rejects `publish_upgrade` if `pages_manage_posts` denied), stores encrypted Page list for explicit selection (`fb_select=1`). |
+| `GET` | `/api/integrations/instagram/start` | `account:manage` | Starts Instagram API with Instagram Login OAuth (`instagram_business_basic` + `instagram_business_content_publish`, `enable_fb_login=0`). Supports `intent=connect\|reconnect\|publish_upgrade`. |
+| `GET` | `/api/integrations/instagram/callback` | `account:manage` | Validates state, exchanges 60-day token (never assumes publish scope if omitted), rejects denied `publish_upgrade` without overwriting existing account, verifies Business/Creator profile (rejects personal accounts), stores encrypted token. |
+
+### Media Library
+| Method | Path | Permission | Behavior |
+|---|---|---|---|
+| `GET` | `/api/media` | `read` | Lists workspace media with `q` / `mimeType` filters and summary counts. |
+| `POST` | `/api/media` | `media:write` | Uploads JPEG/PNG/WebP (max 10 MB; SVG rejected; magic-byte validation) to Cloudinary or local dev storage (`503` if unconfigured in production). |
+| `GET` / `DELETE` | `/api/media/[id]` | `read` / `media:manage` | Reads metadata or deletes unused asset (`409` if attached to any post). |
+| `POST` | `/api/media/[id]/adapt` | `media:write` | Adapts an existing workspace image using Sharp (`preset`, `offsetX`, `offsetY`, `zoom`, optional `cropRect`, `outputMimeType`, `name`). Saves a new `Media` derivative linked via `sourceMediaId` + `aspectPreset` while preserving the original unchanged. Returns `201` with `private, no-store`, `400` on invalid crop/format/corrupt image, `404` on foreign/missing source, `503` if storage unconfigured, `502` on storage error. |
+| `GET` | `/api/media/[id]/file` | `read` | Streams media bytes through authenticated tenant-authorized endpoint (`?download=1` supported). |
+
+### AI Content Intelligence (Stage 3)
+| Method | Path | Permission | Behavior |
+|---|---|---|---|
+| `GET` | `/api/brand-voice` | `read` | Returns the active organization's `BrandVoice` profile (or default empty DTO). |
+| `PUT` | `/api/brand-voice` | `brand_voice:manage` | Validates & upserts the organization's `BrandVoice` profile (`OWNER`/`ADMIN` only). |
+| `POST` | `/api/ai/captions` | `post:write` | Validates idea + optional existing caption + `socialAccountIds` (resolved strictly from DB as active `LIVE` accounts; never trusts client platforms/keys/URLs), reserves atomic daily quota (`429` if exceeded), returns structured `{ originalCaption, suggestions, quota, warnings }`. Returns `503` when unconfigured, `429` on provider rate limit, `504` on timeout, `502` on malformed/provider error. |
+
+### Posts, Approvals & Stage F1 Facebook Publishing
+| Method | Path | Permission | Behavior |
+|---|---|---|---|
+| `GET` | `/api/posts` | `read` | Lists workspace posts with `q`, `status`, `platform` filters and summary counts. |
+| `POST` | `/api/posts` | `post:write` | Creates `DRAFT` post (`scheduledAt: null`) with verified live `socialAccountIds`, per-target `targetOverrides`, `mediaIds`, optional `plannedFor`. Returns `422` on platform constraint violation. |
+| `GET` | `/api/posts/[id]` | `read` | Reads single workspace post with targets, media, approvals, and publish attempts. |
+| `PATCH` | `/api/posts/[id]` | `post:write` (own) / `post:manage` (any) | Updates `DRAFT`, `APPROVED`, or `REJECTED` post (resets `APPROVED`/`REJECTED` to `DRAFT` keeping history). Returns `409` on `PENDING_APPROVAL` / non-editable status, `422` on validation error. |
+| `DELETE` | `/api/posts/[id]` | `post:manage` | Deletes `DRAFT` or `REJECTED` post safely (attached media preserved). |
+| `POST` | `/api/posts/[id]/submit` | `post:write` (own) / `post:manage` (any) | `DRAFT \| REJECTED → PENDING_APPROVAL`; validates platform constraints (`422`) and creates `PENDING` `Approval` row. |
+| `POST` | `/api/posts/[id]/withdraw` | `post:write` (own) / `post:manage` (any) | `PENDING_APPROVAL → DRAFT`; removes undecided `PENDING` rows while preserving historical decisions. |
+| `POST` | `/api/posts/[id]/approve` | `post:approve` | `PENDING_APPROVAL → APPROVED` with optional comment. Returns `409` on invalid transition. |
+| `POST` | `/api/posts/[id]/reject` | `post:approve` | `PENDING_APPROVAL → REJECTED` with required rejection comment (`400` if blank/too short). |
+| `POST` | `/api/posts/[id]/publish` | `post:publish` | Publishes `APPROVED` (or retry-eligible `FAILED`/`PARTIALLY_FAILED`) post to authorized Facebook Page targets via stale-claim recovery, 2-phase atomic claims (`leaseExpiresAt` + `dispatchedAt` fencing), and Meta Graph API. Supports `Idempotency-Key`: replaying a `COMPLETED` key with matching `postId` + `payloadHash` safely returns the persisted outcome (`200`, 0 provider calls); reusing a key with a different post or payload returns `409`; an `IN_PROGRESS` key returns `409`. Explicit `retryClass` eligibility retries only `TRANSIENT`, `RATE_LIMITED`, or reconnected `AUTH_REQUIRED` targets (never `PUBLISHED`, `PERMANENT`, or `UNCERTAIN`). Returns `422` on unsupported payload/missing scope/`CREATE_CONTENT`, `409` on conflict/`UNCERTAIN`/not approved/no eligible retries, `404` on foreign post, `500` on unrecoverable confirmation persistence failure (`PublishPersistenceError`), `200` with persisted target statuses and `PublishAttempt` rows. |
+
+## 2. Implemented Server Actions
 | Action | File | Auth | Behavior |
 |---|---|---|---|
-| `loginAction` | `src/features/auth/actions.ts` | Public | Zod-validates email/password; calls Auth.js `signIn("credentials", { redirectTo: "/dashboard" })`; returns `"Invalid email or password."` on `AuthError`. |
-| `registerAction` | `src/features/auth/actions.ts` | Public | Zod-validates name/email/password (10–128 chars); calls `registerUser` (atomic `User` + `Organization` + `OWNER` membership); signs in immediately; never echoes password. |
-| `logoutAction` | `src/features/auth/actions.ts` | Session cookie | Deletes `sf_active_org` cookie and calls `signOut({ redirectTo: "/login" })`. |
-| `createWorkspaceAction` | `src/features/workspace/actions.ts` | `requireUser()` | Zod-validates workspace name; creates `Organization` + `OWNER` membership; sets `sf_active_org`; revalidates `/dashboard`. |
-| `switchWorkspaceAction` | `src/features/workspace/actions.ts` | `requireUser()` | Checks `getMembershipRole(db, user.id, organizationId)`; ignores non-member IDs; updates `sf_active_org`; revalidates `/dashboard`. |
+| `loginAction` / `registerAction` / `logoutAction` | `src/features/auth/actions.ts` | Public / session | Credentials auth, atomic user+org registration, logout clearing cookies. |
+| `createWorkspaceAction` / `switchWorkspaceAction` | `src/features/workspace/actions.ts` | `requireUser()` | Creates `Organization` + `OWNER` membership; switches `sf_active_org` after membership check. |
+| `selectFacebookPageAction` / `verifySocialAccountAction` / `disconnectSocialAccountAction` | `src/features/social-accounts/actions.ts` | `account:manage` | Completes encrypted Facebook Page connection, checks connection health via platform registry, disconnects & clears tokens. |
 
-> **None of the `/api/v1/*`, `/api/oauth/*`, or `/api/webhooks/*` routes below exist on `main` yet.**
-
-## 2. Permission Matrix
-
-### Implemented Matrix (`src/lib/permissions.ts`)
+## 3. Implemented Permission Matrix (`src/lib/permissions.ts`)
 | Permission | `OWNER` | `ADMIN` | `EDITOR` | `VIEWER` |
 |---|:-:|:-:|:-:|:-:|
 | `org:update` | ✔ | — | — | — |
 | `member:manage` | ✔ | ✔ | — | — |
 | `account:manage` | ✔ | ✔ | — | — |
 | `post:write` | ✔ | ✔ | ✔ | — |
-| `post:approve` *(Approver capability)* | ✔ | ✔ | — | — |
+| `post:manage` | ✔ | ✔ | — | — |
+| `post:approve` | ✔ | ✔ | — | — |
+| `post:publish` | ✔ | ✔ | — | — |
 | `media:write` | ✔ | ✔ | ✔ | — |
+| `media:manage` | ✔ | ✔ | — | — |
+| `brand_voice:manage` | ✔ | ✔ | — | — |
 | `read` | ✔ | ✔ | ✔ | ✔ |
 
-> Note: `ADMIN` does **not** hold `org:update` in the implemented code. `Approver` is the `post:approve` capability (`OWNER` / `ADMIN`), not a stored role. Last-owner protection must be enforced inside a transaction when member management is implemented.
+> Note: `EDITOR` can edit, submit, and withdraw only posts they authored. `OWNER`/`ADMIN` hold `post:manage`, `post:approve`, `post:publish`, and `media:manage`.
 
-## 3. Planned REST Conventions (`/api/v1`, Not Yet Implemented)
-- **Auth:** Auth.js v5 session cookie (`HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS). Same-origin check for mutations.
-- **Tenant scoping:** Resolve `OrganizationMember(userId, organizationId)`; return `404` when caller is not a member to avoid leaking foreign organization existence.
-- **Validation:** Zod on all path, query, and body inputs.
-- **Error envelope:** `{ "error": { "code": "...", "message": "...", "details": [...] } }`.
-- **Status codes:** `200`/`201`/`204`, `400` validation, `401` unauthenticated, `403` forbidden (member lacks permission), `404` not found / non-member, `409` conflict, `422` platform validation violation, `429` rate limited.
-- **Secrets:** Never return `accessTokenEnc`, `refreshTokenEnc`, encryption keys, or `passwordHash` in any response.
-- **Demo Mode contract:** Demo targets return `status: "DEMO_PUBLISHED"`, `platformPostId: null`, `platformPostUrl: null`, and UI must display **“Demo — not published”**.
-
-## 4. Planned Endpoints (MVP vs Deferred — None Implemented Yet)
-
-### 4.1 Auth & Profile
-| Method | Path | Status | Notes |
-|---|---|---|---|
-| `POST` | `/auth/verify-email` | **Deferred** | Email verification not in Step 2 |
-| `POST` | `/auth/forgot-password` / `/auth/reset-password` | **Deferred** | Password recovery not in Step 2 |
-| `GET`/`PATCH`/`DELETE` | `/me` | **Planned (optional)** | Profile update / safe account deletion |
-
-### 4.2 Organizations & Members
-| Method | Path | Permission | Status |
-|---|---|---|---|
-| `GET`/`PATCH` | `/workspaces/{oid}` | `read` / `org:update` | **Planned** (settings) |
-| `GET`/`PATCH`/`DELETE` | `/workspaces/{oid}/members` | `read` / `member:manage` | **Planned** (last-owner guard required) |
-| `GET`/`POST`/`DELETE` | `/workspaces/{oid}/invitations` | `member:manage` | **Deferred** (advanced invitations) |
-| `GET` | `/workspaces/{oid}/audit-logs` | `member:manage` / `org:update` | **Planned (Should)** |
-
-### 4.3 Social Accounts (Demo Mode MVP; Live OAuth Conditional)
-| Method | Path | Permission | Status |
-|---|---|---|---|
-| `GET` | `/workspaces/{oid}/social-accounts` | `read` | **Planned (MVP)** — excludes token columns |
-| `POST` | `/workspaces/{oid}/social-accounts/demo` | `account:manage` | **Planned (MVP)** — gated by `DEMO_MODE_ALLOWED=true` |
-| `DELETE` | `/workspaces/{oid}/social-accounts/{id}` | `account:manage` | **Planned (MVP)** |
-| `GET` | `/oauth/{platform}/start` & `/callback` | `account:manage` | **Conditional / Deferred** — 1 live provider max after proof of access |
-| `POST` | `/workspaces/{oid}/social-accounts/{id}/refresh` | `account:manage` | **Conditional / Deferred** |
-
-### 4.4 Media
-| Method | Path | Permission | Status |
-|---|---|---|---|
-| `GET`/`POST`/`PATCH`/`DELETE` | `/workspaces/{oid}/media` | `read` / `media:write` | **Planned (MVP metadata references)** — warn/block delete when referenced |
-| `POST` | `/workspaces/{oid}/media/upload-signature` | `media:write` | **Optional / Deferred** — only if Cloudinary is configured |
-
-### 4.5 Posts, Approvals & Scheduling
-| Method | Path | Permission | Status |
-|---|---|---|---|
-| `GET` | `/workspaces/{oid}/posts` | `read` | **Planned (MVP)** — list/filter by status, account, date |
-| `POST` | `/workspaces/{oid}/posts` | `post:write` | **Planned (MVP)** — create `DRAFT` |
-| `GET`/`PATCH`/`DELETE` | `/workspaces/{oid}/posts/{id}` | `read` / `post:write` | **Planned (MVP)** — material edits reset approval |
-| `POST` | `/workspaces/{oid}/posts/{id}/validate` | `read` | **Planned (MVP)** — per-target validation issues |
-| `POST` | `/workspaces/{oid}/posts/{id}/submit` | `post:write` | **Planned (MVP)** — `DRAFT → PENDING_APPROVAL` |
-| `POST` | `/workspaces/{oid}/posts/{id}/approve` | `post:approve` | **Planned (MVP)** — optional comment |
-| `POST` | `/workspaces/{oid}/posts/{id}/reject` | `post:approve` | **Planned (MVP)** — comment required |
-| `POST` | `/workspaces/{oid}/posts/{id}/schedule` | `post:write` / `post:approve` | **Planned (MVP)** — UTC instant + IANA timezone |
-| `POST` | `/workspaces/{oid}/posts/{id}/unschedule` | `post:write` | **Planned (MVP)** — cancel scheduled execution |
-| `POST` | `/workspaces/{oid}/posts/{id}/targets/{tid}/retry` | `post:write` | **Planned (MVP)** — eligible failed targets only |
-| `GET` | `/workspaces/{oid}/posts/{id}/targets/{tid}/attempts` | `read` | **Planned (MVP)** — persisted attempt history |
-
-### 4.6 Calendar, Dashboard, Analytics & Notifications
-| Method | Path | Permission | Status |
-|---|---|---|---|
-| `GET` | `/workspaces/{oid}/calendar` | `read` | **Planned (MVP)** |
-| `GET` | `/workspaces/{oid}/dashboard` | `read` | **Planned (MVP)** — internal persisted workflow counts + demo/live split |
-| `GET` | `/workspaces/{oid}/analytics/*` | `read` | **Deferred** — no external metrics sync in MVP |
-| `GET`/`POST` | `/notifications/*` | session | **Planned (Should)** — in-app only; email notifications deferred |
-
-### 4.7 Webhooks
-| Method | Path | Status |
-|---|---|---|
-| `POST` | `/webhooks/cloudinary` | **Optional / Deferred** |
-| `GET`/`POST` | `/webhooks/meta`, `/webhooks/meta/data-deletion` | **Deferred** (only needed if Meta live integration is approved) |
-
-## 5. Planned Authorization Sequence (Every Protected Route / Action)
-1. Resolve authenticated session → `401` / redirect to `/login` if absent.
-2. Verify `OrganizationMember(userId, organizationId)` → `404` / `TenantNotFoundError` if missing.
-3. Enforce `can(role, permission)` → `403` / `TenantForbiddenError` if denied.
-4. Validate input with Zod → `400`.
-5. Execute domain service with verified `{ userId, organizationId, role }`, scoping every query and nested write to `organizationId`.
-
-## 6. Rate Limiting (**Planned — Not Yet Implemented**)
-Authentication and mutation rate limiting (e.g., `/api/auth/callback/credentials`, `loginAction`, `registerAction`, publish/schedule actions) is **not implemented** on `main`. Add an appropriate limiter before public deployment.
+## 4. Planned / Not Yet Implemented Endpoints
+- **Reliable Scheduling & Queue Workers (Stage 8):** `/schedule`, `/unschedule`, background sweeper/worker.
+- **Other Platforms:** LinkedIn, YouTube, X OAuth & publishing; Instagram Reels/Stories/video/carousels.
+- **Workspace Management:** Member management, invitations, audit logs, in-app notifications.
+- **Analytics & Webhooks:** External analytics sync, `/api/webhooks/meta`, `/api/webhooks/meta/data-deletion`, `/api/webhooks/cloudinary`.
+- **Rate Limiting:** Auth, upload, and publishing rate limits are not implemented yet.

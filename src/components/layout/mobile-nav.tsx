@@ -11,7 +11,6 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Logo } from "./logo";
-import { SidebarFoundationFooter } from "./sidebar";
 import { SidebarNav } from "./sidebar-nav";
 
 export function MobileNav() {
@@ -31,7 +30,6 @@ export function MobileNav() {
           <Logo />
         </div>
         <SidebarNav onNavigate={() => setOpen(false)} />
-        <SidebarFoundationFooter />
       </DialogContent>
     </Dialog>
   );

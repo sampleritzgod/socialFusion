@@ -31,6 +31,7 @@ import {
   type PostSummaryDTO,
 } from "@/schemas/post";
 import { MEDIA_SELECT, serializeMediaItem } from "@/services/media/media-service";
+import { getPlatformIntegration } from "@/services/platforms/registry";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -80,6 +81,12 @@ export const POST_SELECT = {
       id: true,
       socialAccountId: true,
       contentOverride: true,
+      status: true,
+      platformPostId: true,
+      platformPostUrl: true,
+      publishedAt: true,
+      errorMessage: true,
+      attemptCount: true,
       socialAccount: {
         select: {
           id: true,
@@ -87,6 +94,11 @@ export const POST_SELECT = {
           displayName: true,
           handle: true,
           status: true,
+          scopes: true,
+          pageTasks: true,
+          accountType: true,
+          tokenExpiresAt: true,
+          lastVerifiedAt: true,
         },
       },
     },
@@ -113,6 +125,24 @@ export const POST_SELECT = {
       },
     },
   },
+  publishAttempts: {
+    orderBy: { startedAt: "desc" },
+    take: 50,
+    select: {
+      id: true,
+      postTargetId: true,
+      attemptNumber: true,
+      status: true,
+      retryClass: true,
+      providerErrorCode: true,
+      errorMessage: true,
+      platformPostId: true,
+      platformPostUrl: true,
+      dispatchedAt: true,
+      startedAt: true,
+      finishedAt: true,
+    },
+  },
 } satisfies Prisma.PostSelect;
 
 export type PostRecord = Prisma.PostGetPayload<{ select: typeof POST_SELECT }>;
@@ -128,15 +158,38 @@ export function serializePostItem(record: PostRecord): PostItemDTO {
     updatedAtIso: record.updatedAt.toISOString(),
     authorId: record.authorId,
     authorLabel: record.author.name ?? record.author.email,
-    targets: record.targets.map((target) => ({
-      id: target.id,
-      socialAccountId: target.socialAccountId,
-      platform: target.socialAccount.platform,
-      displayName: target.socialAccount.displayName,
-      handle: target.socialAccount.handle,
-      contentOverride: target.contentOverride,
-      accountStatus: target.socialAccount.status,
-    })),
+    targets: record.targets.map((target) => {
+      const integration = getPlatformIntegration(target.socialAccount.platform);
+      const authEval = integration.evaluatePublishAuth({
+        status: target.socialAccount.status,
+        lastVerifiedAt: target.socialAccount.lastVerifiedAt,
+        scopes: target.socialAccount.scopes,
+        pageTasks: target.socialAccount.pageTasks,
+        accountType: target.socialAccount.accountType,
+        tokenExpiresAt: target.socialAccount.tokenExpiresAt,
+      });
+
+      return {
+        id: target.id,
+        socialAccountId: target.socialAccountId,
+        platform: target.socialAccount.platform,
+        displayName: target.socialAccount.displayName,
+        handle: target.socialAccount.handle,
+        contentOverride: target.contentOverride,
+        accountStatus: target.socialAccount.status,
+        status: target.status,
+        platformPostId: target.platformPostId,
+        platformPostUrl: target.platformPostUrl,
+        publishedAtIso: target.publishedAt ? target.publishedAt.toISOString() : null,
+        errorMessage: target.errorMessage,
+        attemptCount: target.attemptCount,
+        hasPublishPermission: authEval.ready,
+        canPublishPlatform: integration.capabilities.publishImplemented,
+        publishCapabilityState: authEval.state,
+        publishCapabilityReason: authEval.reason,
+        publishUpgradePath: authEval.upgradePath,
+      };
+    }),
     media: record.media.map(serializeMediaItem),
     approvals: record.approvals.map((approval) => ({
       id: approval.id,
@@ -150,6 +203,20 @@ export function serializePostItem(record: PostRecord): PostItemDTO {
         : null,
       createdAtIso: approval.createdAt.toISOString(),
       decidedAtIso: approval.decidedAt ? approval.decidedAt.toISOString() : null,
+    })),
+    attempts: record.publishAttempts.map((attempt) => ({
+      id: attempt.id,
+      postTargetId: attempt.postTargetId,
+      attemptNumber: attempt.attemptNumber,
+      status: attempt.status,
+      retryClass: attempt.retryClass,
+      providerErrorCode: attempt.providerErrorCode,
+      errorMessage: attempt.errorMessage,
+      platformPostId: attempt.platformPostId,
+      platformPostUrl: attempt.platformPostUrl,
+      dispatchedAtIso: attempt.dispatchedAt ? attempt.dispatchedAt.toISOString() : null,
+      startedAtIso: attempt.startedAt.toISOString(),
+      finishedAtIso: attempt.finishedAt ? attempt.finishedAt.toISOString() : null,
     })),
   };
 }
@@ -179,20 +246,35 @@ export async function listEligibleSocialAccounts(
       accountType: true,
       avatarUrl: true,
       status: true,
+      scopes: true,
+      pageTasks: true,
+      tokenExpiresAt: true,
       lastVerifiedAt: true,
     },
     orderBy: [{ platform: "asc" }, { displayName: "asc" }],
   });
-  return rows.map((row) => ({
-    id: row.id,
-    platform: row.platform,
-    displayName: row.displayName,
-    handle: row.handle,
-    accountType: row.accountType,
-    avatarUrl: row.avatarUrl,
-    status: row.status,
-    lastVerifiedAtIso: row.lastVerifiedAt ? row.lastVerifiedAt.toISOString() : null,
-  }));
+  return rows.map((row) => {
+    const authEval = getPlatformIntegration(row.platform).evaluatePublishAuth({
+      status: row.status,
+      lastVerifiedAt: row.lastVerifiedAt,
+      scopes: row.scopes,
+      pageTasks: row.pageTasks,
+      accountType: row.accountType,
+      tokenExpiresAt: row.tokenExpiresAt,
+    });
+    return {
+      id: row.id,
+      platform: row.platform,
+      displayName: row.displayName,
+      handle: row.handle,
+      accountType: row.accountType,
+      avatarUrl: row.avatarUrl,
+      status: row.status,
+      lastVerifiedAtIso: row.lastVerifiedAt ? row.lastVerifiedAt.toISOString() : null,
+      publishCapabilityState: authEval.state,
+      publishCapabilityLabel: authEval.label,
+    };
+  });
 }
 
 async function assertEligibleLiveAccounts(
@@ -309,6 +391,8 @@ export async function getWorkspacePostSummary(
     pendingApprovalCount,
     approvedCount,
     rejectedCount,
+    publishedCount,
+    failedCount,
     plannedCount,
     withMediaCount,
   ] = await Promise.all([
@@ -317,6 +401,12 @@ export async function getWorkspacePostSummary(
     db.post.count({ where: scopeByOrg(ctx, { status: PostStatus.PENDING_APPROVAL }) }),
     db.post.count({ where: scopeByOrg(ctx, { status: PostStatus.APPROVED }) }),
     db.post.count({ where: scopeByOrg(ctx, { status: PostStatus.REJECTED }) }),
+    db.post.count({ where: scopeByOrg(ctx, { status: PostStatus.PUBLISHED }) }),
+    db.post.count({
+      where: scopeByOrg(ctx, {
+        status: { in: [PostStatus.FAILED, PostStatus.PARTIALLY_FAILED] },
+      }),
+    }),
     db.post.count({ where: scopeByOrg(ctx, { plannedFor: { not: null } }) }),
     db.post.count({ where: scopeByOrg(ctx, { media: { some: {} } }) }),
   ]);
@@ -326,6 +416,8 @@ export async function getWorkspacePostSummary(
     pendingApprovalCount,
     approvedCount,
     rejectedCount,
+    publishedCount,
+    failedCount,
     plannedCount,
     withMediaCount,
   };

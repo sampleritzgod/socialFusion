@@ -3,6 +3,7 @@ import { requireOrganizationAccess, requireUser } from "@/lib/dal";
 import { getDb } from "@/lib/db";
 import {
   exchangeInstagramCodeForLongLivedToken,
+  INSTAGRAM_PUBLISH_REQUIRED_SCOPE,
   UnsupportedInstagramAccountTypeError,
   verifyInstagramProfessionalProfile,
 } from "@/services/integrations/instagram-oauth";
@@ -68,6 +69,17 @@ export async function GET(request: NextRequest) {
   try {
     const { accessToken, expiresAt, grantedScopes } =
       await exchangeInstagramCodeForLongLivedToken(code);
+
+    // Do not overwrite or disconnect an existing account when the user declined publish scope.
+    if (
+      stateRecord.intent === "publish_upgrade" &&
+      !grantedScopes.includes(INSTAGRAM_PUBLISH_REQUIRED_SCOPE)
+    ) {
+      return clearNonce(
+        NextResponse.redirect(new URL("/accounts?error=instagram_publish_scope_denied", origin)),
+      );
+    }
+
     const profile = await verifyInstagramProfessionalProfile(accessToken);
 
     await persistVerifiedLiveSocialAccount(
@@ -88,10 +100,12 @@ export async function GET(request: NextRequest) {
         accessToken,
         tokenExpiresAt: expiresAt,
       },
-      { intent: stateRecord.intent === "reconnect" ? "reconnect" : "connect" },
+      { intent: stateRecord.intent === "connect" ? "connect" : "reconnect" },
     );
 
-    return clearNonce(NextResponse.redirect(new URL("/accounts?connected=instagram", origin)));
+    const successFlag =
+      stateRecord.intent === "publish_upgrade" ? "instagram_publish" : "instagram";
+    return clearNonce(NextResponse.redirect(new URL(`/accounts?connected=${successFlag}`, origin)));
   } catch (err) {
     if (err instanceof UnsupportedInstagramAccountTypeError) {
       return clearNonce(

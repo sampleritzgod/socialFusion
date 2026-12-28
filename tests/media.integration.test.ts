@@ -1,10 +1,12 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import sharp from "sharp";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { TenantForbiddenError, TenantNotFoundError } from "@/lib/tenant";
 import {
+  adaptWorkspaceMedia,
   deleteWorkspaceMedia,
   getWorkspaceMediaById,
   getWorkspaceMediaSummary,
@@ -230,5 +232,74 @@ describe("media library PostgreSQL integration (socialfusion_test)", () => {
     await expect(getWorkspaceMediaById(testDb, s.ownerA, media.id)).rejects.toBeInstanceOf(
       TenantNotFoundError,
     );
+  });
+
+  it("adapts an image into a separate derivative, preserves original, blocks cross-org provenance, and attaches to posts", async () => {
+    const s = await seedOrgs();
+    const realPng = await sharp({
+      create: { width: 800, height: 400, channels: 4, background: { r: 23, g: 77, b: 56, alpha: 0.7 } },
+    })
+      .png()
+      .toBuffer();
+
+    const original = await uploadWorkspaceMedia(
+      testDb,
+      s.ownerA,
+      { buffer: realPng, declaredMimeType: "image/png", originalName: "campaign.png" },
+      storage,
+    );
+
+    const adapted = await adaptWorkspaceMedia(
+      testDb,
+      s.editorA,
+      original.id,
+      { preset: "square", outputMimeType: "image/webp" },
+      storage,
+    );
+    expect(adapted.id).not.toBe(original.id);
+    expect(adapted.sourceMediaId).toBe(original.id);
+    expect(adapted.aspectPreset).toBe("square");
+    expect(adapted.width).toBe(400);
+    expect(adapted.height).toBe(400);
+
+    // Original remains untouched in DB and storage.
+    expect((await readWorkspaceMediaFile(testDb, s.ownerA, original.id, storage)).buffer.equals(realPng)).toBe(
+      true,
+    );
+
+    // Both appear in Media Library and derivative can attach to a post.
+    const library = await listWorkspaceMedia(testDb, s.viewerA);
+    expect(library.map((i) => i.id)).toContain(adapted.id);
+    await testDb.post.create({
+      data: {
+        organizationId: s.orgA.id,
+        authorId: s.editorA.userId,
+        content: "Post with adapted asset",
+        media: { connect: { id: adapted.id } },
+      },
+    });
+
+    // Cross-org adapt rejected by service guard.
+    await expect(
+      adaptWorkspaceMedia(testDb, s.ownerB, original.id, { preset: "portrait" }, storage),
+    ).rejects.toBeInstanceOf(TenantNotFoundError);
+
+    // Cross-org sourceMediaId rejected by DB trigger.
+    await expect(
+      testDb.media.create({
+        data: {
+          organizationId: s.orgB.id,
+          uploadedById: s.ownerB.userId,
+          sourceMediaId: original.id,
+          aspectPreset: "square",
+          publicId: "local:bad/cross-org.png",
+          url: "/api/media/bad/file",
+          type: "IMAGE",
+          mimeType: "image/png",
+          bytes: 100,
+          name: "cross.png",
+        },
+      }),
+    ).rejects.toThrow(/Cross-organization sourceMediaId/i);
   });
 });

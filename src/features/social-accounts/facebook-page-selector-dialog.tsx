@@ -47,7 +47,7 @@ export function FacebookPageSelectorDialog({
         <DialogHeader>
           <DialogTitle>Select a Facebook Page</DialogTitle>
           <DialogDescription>
-            Choose which manageable Facebook Page to verify and connect to this workspace. Personal
+            Choose which manageable Facebook Page to verify and connect to your business. Personal
             profiles are not supported.
           </DialogDescription>
         </DialogHeader>

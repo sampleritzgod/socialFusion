@@ -1,6 +1,5 @@
 export const siteConfig = {
   name: "SocialFusion",
-  tagline: "One workspace for every social channel",
-  description:
-    "Plan, schedule and analyse content across YouTube, Instagram, Facebook Pages, LinkedIn and X.",
+  tagline: "Simple social media publishing for your business",
+  description: "Create, review, plan, and publish social content for your business.",
 } as const;

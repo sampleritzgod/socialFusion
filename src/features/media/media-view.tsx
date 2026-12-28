@@ -1,7 +1,6 @@
 import { connection } from "next/server";
-import { Building2 } from "lucide-react";
-import { EmptyState } from "@/components/shared/empty-state";
 import { PageHeader } from "@/components/shared/page-header";
+import { BusinessSetupCard } from "@/features/workspace/business-setup-card";
 import { getOrgContext } from "@/lib/dal";
 import { getDb } from "@/lib/db";
 import { can } from "@/lib/permissions";
@@ -9,7 +8,7 @@ import { listWorkspaceMedia } from "@/services/media/media-service";
 import { getMediaStorageStatus } from "@/services/media/storage";
 import { MediaLibraryClient } from "./media-library-client";
 
-/** Reads authenticated workspace-scoped media library; render inside <Suspense>. */
+/** Reads authenticated business-scoped media library; render inside <Suspense>. */
 export async function MediaView() {
   await connection();
   const { active } = await getOrgContext();
@@ -18,14 +17,10 @@ export async function MediaView() {
     return (
       <>
         <PageHeader
-          title="Media Library"
-          description="Upload, organize, and reuse approved images across your workspace."
+          title="Media"
+          description="Upload, preview, and reuse images for your business posts."
         />
-        <EmptyState
-          icon={Building2}
-          title="No active workspace"
-          description="Create or select a workspace from the sidebar menu to view and upload media assets."
-        />
+        <BusinessSetupCard />
       </>
     );
   }
@@ -37,17 +32,11 @@ export async function MediaView() {
   };
 
   const initialItems = await listWorkspaceMedia(db, ctx);
-  const initialSummary = {
-    totalCount: initialItems.length,
-    totalBytes: initialItems.reduce((sum, item) => sum + item.bytes, 0),
-    attachedCount: initialItems.filter((item) => item.attachedPostCount > 0).length,
-  };
   const storageStatus = getMediaStorageStatus();
 
   return (
     <MediaLibraryClient
       initialItems={initialItems}
-      initialSummary={initialSummary}
       canUpload={can(active.role, "media:write")}
       canManage={can(active.role, "media:manage")}
       roleLabel={active.role.toLowerCase()}

@@ -14,11 +14,18 @@ import {
 } from "@/lib/tenant";
 import type { AllowedImageMimeType, MediaItemDTO, MediaSummaryDTO } from "@/schemas/media";
 import {
+  adaptMediaRequestSchema,
+  buildAdaptedFilename,
+  MEDIA_ASPECT_PRESETS,
+  type MediaAspectPreset,
+} from "@/schemas/media-adaptation";
+import { adaptImageBuffer } from "./image-processor";
+import {
   resolveMediaStorageProvider,
   resolveProviderForPublicId,
   type MediaStorageProvider,
 } from "./storage";
-import { validateUploadedImage } from "./validation";
+import { sanitizeMediaFilename, validateUploadedImage } from "./validation";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -38,6 +45,8 @@ export const MEDIA_SELECT = {
   id: true,
   organizationId: true,
   uploadedById: true,
+  sourceMediaId: true,
+  aspectPreset: true,
   publicId: true,
   url: true,
   type: true,
@@ -72,6 +81,10 @@ function formatUtcDateTime(date: Date): string {
 }
 
 export function serializeMediaItem(record: MediaRecord): MediaItemDTO {
+  const validPreset =
+    record.aspectPreset && (MEDIA_ASPECT_PRESETS as readonly string[]).includes(record.aspectPreset)
+      ? (record.aspectPreset as MediaAspectPreset)
+      : null;
   return {
     id: record.id,
     name: record.name,
@@ -85,6 +98,8 @@ export function serializeMediaItem(record: MediaRecord): MediaItemDTO {
     uploadedByLabel: record.uploadedBy?.name ?? record.uploadedBy?.email ?? "Workspace member",
     createdAtIso: record.createdAt.toISOString(),
     createdAtLabel: formatUtcDateTime(record.createdAt),
+    sourceMediaId: record.sourceMediaId ?? null,
+    aspectPreset: validPreset,
   };
 }
 
@@ -235,6 +250,106 @@ export async function readWorkspaceMediaFile(
     name: record.name,
     bytes: record.bytes,
   };
+}
+
+/**
+ * Creates a new derivative image asset from an existing workspace image using
+ * server-side Sharp processing. The original asset is never overwritten, deleted,
+ * or detached from existing posts.
+ */
+export async function adaptWorkspaceMedia(
+  db: PrismaClient,
+  ctx: TenantContext,
+  sourceMediaId: string,
+  rawInput: unknown,
+  storage?: MediaStorageProvider,
+): Promise<MediaItemDTO> {
+  if (!can(ctx.role, "media:write")) {
+    throw new TenantForbiddenError("You do not have permission to adapt media in this workspace.");
+  }
+  await assertOrgMember(db, ctx.organizationId, ctx.userId);
+
+  const parsed = adaptMediaRequestSchema.parse(rawInput);
+
+  const source = assertTenantRecord(
+    await db.media.findFirst({
+      where: scopeRecordByOrg(ctx, sourceMediaId),
+      select: {
+        id: true,
+        organizationId: true,
+        publicId: true,
+        url: true,
+        type: true,
+        mimeType: true,
+        name: true,
+      },
+    }),
+    "Media",
+  );
+
+  if (source.type !== MediaType.IMAGE) {
+    throw new TenantForbiddenError("Only image assets can be adapted.");
+  }
+
+  const readProvider = storage ?? resolveProviderForPublicId(source.publicId);
+  const { buffer: sourceBuffer } = await readProvider.read(
+    source.publicId,
+    ctx.organizationId,
+    source.url,
+  );
+
+  const adapted = await adaptImageBuffer({
+    buffer: sourceBuffer,
+    preset: parsed.preset,
+    offsetX: parsed.offsetX,
+    offsetY: parsed.offsetY,
+    zoom: parsed.zoom,
+    cropRect: parsed.cropRect,
+    outputMimeType: parsed.outputMimeType,
+  });
+
+  const outputName = sanitizeMediaFilename(
+    buildAdaptedFilename(source.name, parsed.preset, adapted.extension, parsed.name),
+    adapted.extension,
+  );
+
+  const writeProvider = storage ?? resolveMediaStorageProvider();
+  const newMediaId = `media_${randomBytes(12).toString("hex")}`;
+
+  const stored = await writeProvider.put({
+    mediaId: newMediaId,
+    organizationId: ctx.organizationId,
+    buffer: adapted.buffer,
+    mimeType: adapted.mimeType,
+    extension: adapted.extension,
+  });
+
+  try {
+    const created = await db.media.create({
+      data: {
+        id: newMediaId,
+        organizationId: ctx.organizationId,
+        uploadedById: ctx.userId,
+        sourceMediaId: source.id,
+        aspectPreset: parsed.preset,
+        publicId: stored.publicId,
+        url: stored.url,
+        type: MediaType.IMAGE,
+        mimeType: adapted.mimeType,
+        bytes: adapted.bytes,
+        width: adapted.width,
+        height: adapted.height,
+        name: outputName,
+        tags: [],
+      },
+      select: MEDIA_SELECT,
+    });
+    return serializeMediaItem(created);
+  } catch (err) {
+    // Clean up newly uploaded derivative blob if DB persistence fails.
+    await writeProvider.delete(stored.publicId, ctx.organizationId).catch(() => {});
+    throw err;
+  }
 }
 
 export async function deleteWorkspaceMedia(

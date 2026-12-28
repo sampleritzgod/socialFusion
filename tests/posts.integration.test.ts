@@ -233,6 +233,8 @@ describe("posts & content composer PostgreSQL integration (socialfusion_test)", 
       pendingApprovalCount: 0,
       approvedCount: 0,
       rejectedCount: 0,
+      publishedCount: 0,
+      failedCount: 0,
       plannedCount: 1,
       withMediaCount: 1,
     });

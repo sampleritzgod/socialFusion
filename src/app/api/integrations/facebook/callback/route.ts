@@ -4,6 +4,7 @@ import { encryptToken } from "@/lib/crypto/token-encryption";
 import { getDb } from "@/lib/db";
 import {
   exchangeFacebookCodeForLongLivedUserToken,
+  FACEBOOK_PUBLISH_REQUIRED_SCOPE,
   fetchFacebookGrantedScopes,
   fetchManageableFacebookPages,
 } from "@/services/integrations/facebook-oauth";
@@ -76,6 +77,15 @@ export async function GET(request: NextRequest) {
       fetchFacebookGrantedScopes(userAccessToken),
       fetchManageableFacebookPages(userAccessToken),
     ]);
+
+    if (
+      stateRecord.intent === "publish_upgrade" &&
+      !scopes.includes(FACEBOOK_PUBLISH_REQUIRED_SCOPE)
+    ) {
+      return clearNonce(
+        NextResponse.redirect(new URL("/accounts?error=facebook_publish_scope_denied", origin)),
+      );
+    }
 
     if (pages.length === 0) {
       return clearNonce(

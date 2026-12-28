@@ -1,75 +1,54 @@
 # SocialFusion — Feature Roadmap
 
-**Status:** Aligned v0.2 (21 Dec 2026).  
-Mapped to the actual **OJT review timeline** and the **frozen 11-item semester MVP**. Does not assume a fixed team size, 2-week sprints, or unconfirmed ownership.
+**Status:** Aligned v0.4 (27 Dec 2026, `feat/stage-f1-facebook-publishing`).  
+Tracks implemented & verified work honestly apart from external credential gates and planned/deferred stages. Forward stage numbering follows **Master Product Blueprint v1.0**; historical labels (`A–E`, `F1`, and legacy planned labels `F2`, `G`, `H`) are preserved transparently below.
 
-## 1. Core Build Order (A–H)
+## 1. Core Build Order & Current Status
 
-| Stage | Scope | Status on `main` (21 Dec 2026) | Exit Criteria |
+| Stage | Scope | Status (26 Dec 2026) | Verification Level |
 |---|---|---|---|
-| **A. Foundation and authentication** | Next.js 16 + Prisma 7 + PostgreSQL 16 (Docker), committed migration, Auth.js v5 Credentials + JWT, register/login/logout, protected routes, DB user revalidation. | **Implemented**; DB, unit, and HTTP verified. *Manual browser logout & live HTTPS cookie checks pending.* | `npm test`, `lint`, `typecheck`, `build` green; user registers, logs in, accesses `/dashboard`, and logs out. |
-| **B. Tenant isolation and permissions** | `Organization` / `OrganizationMember`, workspace create/switch, 4-role RBAC (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`; `Approver` = `post:approve` capability), tenant-scoped helpers, hostile-ID cross-tenant integration tests. | **Implemented & verified** (DAL + RBAC + DB composite FKs + `_MediaToPost` same-org trigger + 11 hostile-ID PostgreSQL integration tests). | User A cannot read/update/delete Org B records or attach Org B accounts/media by guessing IDs; removed members lose access immediately. |
-| **C. Real Google Auth & Meta OAuth Integrations** | Auth.js v5 Google OAuth (persistent DB `User.id` via `AuthAccount`, no auto-linking, explicit signed linking flow), email/password preserved; official Meta Facebook Page OAuth (`pages_show_list`, `pages_read_engagement`, PKCE S256, Page selection) & Instagram API with Instagram Login (`instagram_business_basic`, Business/Creator only); AES-256-GCM token encryption; Demo account creation UI/actions removed (historical DB rows preserved & excluded). | **Implemented & automated-test verified** (`feat/real-google-auth-meta-integrations`, 14 test files / 99 tests passing). *Live OAuth browser verification awaits user-supplied Google Cloud & Meta Developer App credentials and Meta App Review for external users.* | Credentials + Google OAuth sign-in, encrypted Facebook Page & Instagram Professional connection, `REAUTH_REQUIRED` on revoked token, and tenant isolation all verified. |
-| **D1. Media Library** | Upload/list/preview/search/filter/safe-delete for JPEG, PNG, WebP (max 10 MB; SVG rejected; magic-byte validation); Cloudinary + private local dev fallback + production fail-closed guard; block delete of attached media. | **Implemented & verified** (`/media`, `/api/media/*`, live Cloudinary upload/read/delete verified, 17 files / 115 tests). | Owner/Admin upload & delete unused assets; Editor upload/view; Viewer read-only; attached media deletion returns `409`. |
-| **D2. Posts & Content Composer** | Workspace draft create/edit/delete, multi-target verified `LIVE` social accounts (`PostTarget`), per-platform `contentOverride`, documented platform constraints (`src/lib/platform-validation.ts`, `422` enforcement), connection status badges, Media Library attachment picker, search/status/platform filters, additive `Post.plannedFor` editorial planning date (`20261223010000_add_post_planned_for`). | **Implemented & verified** (`/posts`, `/api/posts/*`, `feat/stage-d2-posts-composer`). | Saved drafts remain `DRAFT` with `scheduledAt: null`; over-limit captions return `422`; Editor edits own drafts only; cross-tenant account/media blocked. |
-| **D3. Content Calendar** | Responsive monthly Sun–Sat grid with prev/next/Today, selected-date panel, unscheduled drafts panel, full status/platform filters, semantic status dots/badges, timezone-safe `YYYY-MM-DD` bucketing, SSR-safe hydration, and Posts Composer/Detail reuse. | **Implemented & verified** (`/calendar`). | Moving `plannedFor` updates date cells immediately; unscheduled drafts stay separate; Viewer read-only; zero cross-tenant leakage. |
-| **E. Approval** | Full `DRAFT → PENDING_APPROVAL → APPROVED / REJECTED` workflow (`submit`, `withdraw`, `approve`, `reject` routes + transactional service), mandatory rejection reason, platform validation gate on submit (`422`), double-approval/cancelled guards, material-edit reset to `DRAFT`, preserved `Approval` history timeline, inline rejection feedback, `Approved` readiness banner, and live dashboard `Pending Approvals` count linked to `/posts?status=PENDING_APPROVAL`. | **Implemented & verified** (`feat/stage-e-approval-workflow`, **25 files / 152 tests** passing incl. PostgreSQL integration tests + Editor/Owner browser E2E). | Only `post:approve` (`OWNER`/`ADMIN`) can decide; forged IDs ignored; material edit resets approval while keeping history; `scheduledAt` remains `null`. |
-| **F. Scheduling and publishing execution** | Schedule/reschedule/cancel (UTC instant + IANA timezone), adapter contract, idempotency keys, atomic claim, retry rules, attempt history (`PublishAttempt`). | **Planned** (`PublishAttempt` & live publishing scopes planned) | Due target executes once with bounded retries and passes DST/idempotency tests. |
-| **G. Status dashboard & analytics** | Dashboard showing persisted internal workflow counts (drafts, pending approval, upcoming, failures, connection health). | **Connected accounts & Pending Approvals counts live**; scheduled/published counts **Planned** | Counts match PostgreSQL exactly; zero fabricated social metrics. |
-| **H. Testing and report completion** | Regression, cross-tenant security tests, E2E walkthrough, manual browser verification, accessibility/responsive polish, screenshots, test report, final OJT submission pack. | **Planned** | Test report with real evidence, clean build, signed work logs (manual), final report & presentation ready. |
+| **A. Foundation & Authentication** | Next.js 16 + Prisma 7 + PostgreSQL, Auth.js v5 Credentials (`bcryptjs` cost 12) + JWT, protected routes, DB user revalidation. | **Implemented** | Automated tests + Neon migrations verified. *Live HTTPS cookie check pending.* |
+| **B. Tenant Isolation & RBAC** | `Organization` / `OrganizationMember`, 4-role RBAC (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`), `src/lib/tenant.ts`, composite FKs, `_MediaToPost` same-org trigger. | **Implemented** | Previously verified against `socialfusion_test` (11 hostile-ID tests); re-run locally requires running Docker PostgreSQL. |
+| **C. Google Auth & Meta OAuth Connections** | Auth.js v5 Google OAuth (`AuthAccount`, explicit linking, no auto-linking); Facebook Pages OAuth (`pages_show_list`, `pages_read_engagement`, PKCE S256, Page selector, optional `publish_upgrade` for `pages_manage_posts`); Instagram Login (`instagram_business_basic`, Business/Creator only); AES-256-GCM encryption; `OAuthState`. | **Implemented** | Automated unit/mocked-fetch tests verified. *Instagram credentials unset locally; external Meta App Review required for public users.* |
+| **D1. Media Library** | Upload/list/preview/search/filter/safe-delete for JPEG, PNG, WebP (max 10 MB; SVG rejected; magic-byte validation); Cloudinary + local dev fallback + `409` delete guard. | **Implemented** | Automated tests passing; Cloudinary configured in `.env`. |
+| **D2. Posts & Unified Publish Experience (Stage 2)** | Single-screen responsive composer (`post-composer-dialog.tsx`), eligible account multi-select with connection & publish-capability badges, single Original caption + isolated per-platform `contentOverride` (`composer-state.ts`, future AI seam only — no fake Generate button), inline compact media upload + library picker, platform-aware approximation previews (`platform-preview-card.tsx`), inline per-platform validation, direct `Save draft` / `Submit for approval`, dynamic platform filter options. | **Implemented** | Automated unit tests (`composer-state.test.ts`), `typecheck`, `lint`, and `build` passing. *Manual browser responsive check not run in this verification gate.* |
+| **D3. Content Calendar** | Monthly Sun–Sat grid, selected-date panel, unscheduled drafts panel, filters, timezone-safe `YYYY-MM-DD` bucketing, composer/detail reuse. | **Implemented** | Automated unit tests passing. |
+| **E. Approval Workflow** | Transactional `DRAFT | REJECTED → PENDING_APPROVAL → APPROVED / REJECTED`, `withdraw`, mandatory reject comment, validation gate on submit (`422`), material-edit reset, preserved history, live dashboard `Pending approvals` count. | **Implemented** | Route & unit tests passing; DB integration tests await local Docker Postgres re-run. |
+| **Platform Integration Foundation** | Platform-agnostic registry (`src/services/platforms/registry.ts`), `facebook.ts`, `instagram.ts`, fail-closed `planned-adapter.ts` (`linkedin.ts`, `youtube.ts`, `x.ts`), unified capability badges in Channels & Publish. | **Implemented** | Automated unit tests (`platform-integration-foundation.test.ts`) passing. |
+| **F1. Facebook Live Publishing** | `POST /api/posts/[id]/publish`, `facebook-publisher.ts`, `publish-service.ts`, migration `20261224010000_stage_f1_facebook_publishing` (`PublishAttempt`, `SocialAccount.pageTasks`). Supports text, link, and single image; enforces `post:publish` (`OWNER`/`ADMIN`), `pages_manage_posts` + `CREATE_CONTENT`, approval gate, 2-phase atomic claims, full `UNCERTAIN` attempt check, partial multi-target failure handling, rate-limit/auth/transient/permanent classification, and safe retry without re-claiming non-publishable `FAILED` targets. | **Implemented** | Automated unit/route/mocked-fetch tests & local PostgreSQL integration tests passing; migration applied on Neon. Live-verified in **Stage 6** below. |
+| **Stage 3. AI Content Intelligence** | Organization-scoped `BrandVoice` profile (`GET/PUT /api/brand-voice`, `brand_voice:manage` RBAC), isolated OpenAI-compatible server-side provider (`src/services/ai/ai-provider.ts`), `POST /api/ai/captions`, atomic daily quota (`AiDailyQuota`) + metadata-only `AiUsageLog`, strict Zod output validation, untrusted-data prompt boundary, compact `BrandVoicePanel`, and explicit review/apply UI in `PostComposerDialog` (no auto-save, no auto-publish). | **Implemented** | Automated unit, mocked-provider, and route tests passing; migration `20261226010000_stage_3_ai_content_intelligence` applied on Neon. **Real AI API smoke test: BLOCKED** (`AI_API_KEY`/`AI_BASE_URL`/`AI_MODEL` unset). |
+| **Stage 4. Lightweight Media Adaptation** | Sharp server-side processor (`image-processor.ts`), `POST /api/media/[id]/adapt`, presets (`Original`, `Square 1:1`, `Portrait 4:5`, `Landscape 16:9`, `Vertical 9:16`, `Wide 1.91:1`), interactive drag/slider/zoom `MediaAdaptDialog` inside existing Media Library, derivative provenance (`sourceMediaId`, `aspectPreset`, same-org trigger `enforce_media_source_same_org_trigger`). Original asset always preserved. | **Implemented** | Automated Sharp/unit/route tests passing; migration `20261227010000_stage_4_media_adaptation` applied on Neon. *Live Cloudinary & manual browser checks not executed in this environment.* |
+| **Stage 5. Publishing Engine Foundation & Hardening** | Hardens existing Stage F1 engine without duplicating it: `PublishIdempotencyRecord` (safe outcome replay + `409` payload mismatch conflict), `PublishAttempt.dispatchedAt` + `leaseExpiresAt` + `requestIdempotencyKey` fencing, `recoverStalePublishClaims` (pre-dispatch retryable vs post-dispatch `UNCERTAIN`), explicit `evaluateTargetPublishEligibility` across all 6 `PublishRetryClass` values (`AUTH_REQUIRED` retries only after reconnect; `PERMANENT`/`NONE`/`UNCERTAIN` blocked), TX2 persistence-failure evidence preservation (`PERSISTENCE_FAILED` fallback + `PublishPersistenceError`), `PUBLISHING` precedence in `computeParentPostStatus`, and non-JSON 2xx Meta response classified `UNCERTAIN`. | **Implemented** | Automated unit/route/mocked-provider tests (`tests/publishing-hardening.test.ts`, `tests/facebook-publisher.test.ts`, `tests/publishing-routes.test.ts`) and local `socialfusion_test` PostgreSQL integration tests (`tests/publishing.integration.test.ts` 4/4) passing; migration `20261227020000_stage_5_publishing_engine_hardening` applied on Neon. |
+| **Stage 6. Facebook Live Publishing Verification** | End-to-end verification of the existing Stage F1/5 publishing engine against real Meta Graph API `v25.0` using disposable test Page `Social-fusion`, plus closing the local PostgreSQL integration gap. No new publishing features added. | **Verified (API & DB)** | **36/36 test files (211/211 tests)** passing incl. all 11 local `socialfusion_test` integration files. **Live Facebook tests PASS:** Text-only (`1651683954684346_122104380861510147`), Cloudinary single-image (`1651683954684346_122104381401510147`), idempotency replay & conflict, and direct Neon DB persistence (`Post`, `PostTarget`, `PublishAttempt`, `PublishIdempotencyRecord`). **Authenticated browser QA: BLOCKED** (needs interactive login). |
+| **Stage 7. Instagram Live Publishing** | Single-image Instagram feed publishing via official **Instagram API with Instagram Login** (`graph.instagram.com`, `v25.0`). Adds `instagram_business_content_publish` OAuth grant + `?intent=publish_upgrade` (strict granted-scope check), `instagram-publisher.ts` (`content_publishing_limit` preflight, HTTPS/Cloudinary fail-closed guard, Sharp PNG/WebP → JPEG temporary derivative conversion + cleanup, container create + bounded status polling, `onBeforeDispatch` fencing before `media_publish`, best-effort permalink fetch), honest account capability states, and full reuse of Stage 5/6 engine. **No Prisma schema changes.** | **Implemented** | Automated unit, mocked-provider, Sharp JPEG conversion, hardening, and local `socialfusion_test` PostgreSQL integration tests passing. **External live Instagram smoke test: BLOCKED** (`META_INSTAGRAM_APP_ID`/`SECRET` unset locally; no disposable Professional test account). |
+| **Stage 8 (historical label: F2). Reliable Scheduling and Queue Workers** | Scheduled UTC instant + IANA timezone column (`Post.scheduledTz`), durable DB/queue sweeper, retries, cancel/reschedule. | **Planned** | Not implemented yet. |
+| **Later (legacy label: G). Analytics Sync & Expanded Dashboard** | Real provider metrics ingestion, historical trends, notification/audit views. | **Planned** | Internal persisted workflow counts live on Overview; external analytics not implemented. |
+| **Release Gate (legacy label: H). Hardening, Browser QA & Release Readiness** | Rate limiting on auth/publish routes, full local Postgres integration re-run, manual desktop/mobile E2E walkthrough, safe live test-Page smoke test, OJT report pack. | **Pending** | Open items tracked below. |
 
-## 2. Dependency Flow
-```mermaid
-flowchart TD
-  A[A. Foundation & Auth] --> B[B. Tenant Isolation & RBAC]
-  B --> C[C. Social Account Demo Mode]
-  C --> D[D. Composer & Media References]
-  D --> E[E. Approval Workflow]
-  E --> F[F. Scheduling & DemoAdapter]
-  F --> G[G. Calendar & Status Dashboard]
-  G --> H[H. Testing & Report Completion]
-  F -. conditional after proof of access .-> L[1 Live Official API Adapter]
-```
+## 2. Platform Availability Matrix
 
-## 3. Infrastructure & Live Integration Gates
-- **Conditional live integration:** Attempt **at most one** official live platform adapter (e.g., LinkedIn member posting) **only after** Stages A–G work end-to-end in Demo Mode *and* credentials, scopes, test accounts, and review requirements are proven via a dated spike. Never silently fall back from `LIVE` to `DEMO`.
-- **Redis + BullMQ:** Conditional only — adopt only if the deployment host and scheduling workflow genuinely require a persistent queue worker. PostgreSQL remains the source of truth; document a DB-backed scheduler otherwise.
-- **Cloudinary:** Optional — adopt only if hosted media uploads are needed and configured. Core composer and media reference flows must work with metadata/fixtures first.
+| Platform | Connect | Verify Health | Live Publish | Analytics | State |
+|---|:-:|:-:|:-:|:-:|---|
+| **Facebook Pages** | Implemented | Implemented | Implemented (text/link/single image; gated on `pages_manage_posts` + `CREATE_CONTENT`) | Unavailable | **Live verified** on disposable test Page `Social-fusion` (Stage 6) |
+| **Instagram** | Implemented | Implemented | Implemented (single-image feed via Instagram Login; gated on `instagram_business_content_publish` + Professional account + config) | Unavailable | **Automated/mocked verified** (Stage 7); live smoke test blocked (credentials unset locally) |
+| **LinkedIn** | Unavailable | Unavailable | Unavailable | Unavailable | Planned placeholder only |
+| **YouTube** | Unavailable | Unavailable | Unavailable | Unavailable | Planned placeholder only |
+| **X** | Unavailable | Unavailable | Unavailable | Unavailable | Planned placeholder only |
 
-## 4. Frozen Scope Priority
-**MVP (Must — 11 items):**
-1. Authentication
-2. Organization/workspace creation and switching
-3. Multi-tenant isolation
-4. Four-role RBAC
-5. Demo social accounts
-6. Post composer
-7. Per-platform content validation
-8. Approval workflow
-9. Scheduling
-10. `DemoAdapter` (**“Demo — not published”**)
-11. Calendar and status dashboard (internal workflow counts)
+## 3. Strict Scope Boundary (Deferred / Later Stages)
+Do not implement until explicitly scheduled as separate stages:
+- Instagram Reels, Stories, video, and carousel publishing
+- LinkedIn, YouTube, and X integrations
+- AI image generation, AI background removal, AI image enhancement, video trimming/editing/subtitles
+- Reliable scheduling / Redis + BullMQ workers (**Stage 8**)
+- External analytics synchronization / Performance Coach
+- Payment / billing integration / AI credit purchasing
+- Unified inbox/DMs, social listening, mobile apps, white-labeling, advanced invitations, email notifications
 
-**Supporting (Should, after core flow works):** lightweight audit/activity view, in-app notifications, media metadata reuse/safe-delete check.
-
-**Deferred / Out of semester MVP:** billing and subscriptions, unified inbox/DMs, social listening, AI caption generation, mobile apps, white-labeling, advanced social analytics, multiple live platform integrations, advanced invitations & enterprise admin, email notifications, email verification & password recovery, Google sign-in.
-
-## 5. OJT Review Alignment
-Exact dates follow the official SOP (confirm Review 2 date — 24 Dec vs 26 Dec 2026 — with the coordinator):
-- **Review 1 (12 Dec 2026):** Problem statement, scope, tools, timeline.
-- **Review 2 (26 Dec SOP; 24 Dec 2026 only if confirmed by coordinator):** Feasibility, users, modules, process model, use cases, SRS.
-- **Review 3 (09 Jan 2027):** Architecture, UML/DFD/ERD, data dictionary, API contracts — align with Stages A–C.
-- **Review 4 (23 Jan 2027):** Wireframes, module design, form/report layouts — align with Stages C–G.
-- **Review 5 (06 Feb 2027, midterm):** Working end-to-end Demo Mode vertical slice (Stages A–G).
-- **Review 6 (13 Feb 2027):** Integrated MVP, test strategy, conditional live-adapter spike decision.
-- **Review 7 (27 Feb 2027):** Regression & security test report, bug fixes, real user feedback, draft final report.
-- **Review 8 (05 Mar 2027):** Final report, source, signed logs, plagiarism report, certificate, viva.
-
-## 6. Testing Milestones
-- **Current verified baseline (`feat/stage-e-approval-workflow`):** `npm test` (**25 files, 152 tests** — unit + real PostgreSQL integration tests on `socialfusion_test`), `npm run lint`, `npm run typecheck`, and `npm run build` all passing.
-- **Stage E gate (verified):** Per-target validation on create/edit/submit (`422`), approval state machine, double-approval & cancelled-post guards, forged `reviewerId`/`organizationId` protection, transaction rollback atomicity, mandatory rejection comment, reset-on-edit, and Editor/Owner/multi-workspace browser walkthrough.
-- **Stage F gate:** `DemoAdapter` contract tests (`DEMO_PUBLISHED`, no fake ID/URL), adapter registry (`LIVE` never falls back to `DEMO`), idempotency, atomic claim, retry classification, UTC/DST timezone tests.
-- **Stage G–H gate:** Dashboard count reconciliation against PostgreSQL, full end-to-end Demo Mode walkthrough, manual browser verification (including logout & Back button), responsive/accessibility checks.
-
-## 7. Definition of Done
-Feature works end-to-end with persisted state; server-side auth, tenant scoping, and RBAC enforced; loading/empty/error/disabled states handled; relevant tests added and run; `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` reported accurately; Demo Mode clearly labelled **“Demo — not published”**; docs updated; diff clean of secrets and unrelated edits.
+## 4. Verification Gates
+- **Code & build gate (`feat/stage-f1-facebook-publishing`):** `npm run typecheck`, `npm run lint`, `npm run build`, and all 25 unit/route/mocked-provider test files passing.
+- **Database integration gate:** **PASS** — all 11 PostgreSQL integration test files passed against isolated local `localhost:5432/socialfusion_test` (36/36 files, 211/211 tests total).
+- **External live Facebook gate:** **PASS** — text-only and Cloudinary single-image smoke tests, idempotency replay/conflict, and DB row verification passed against disposable test Page `Social-fusion` (`Meta Graph API v25.0`). *Meta App Review remains required before public external users can connect Pages.*
+- **External live Instagram gate:** **BLOCKED** — requires configured `META_INSTAGRAM_APP_ID` / `META_INSTAGRAM_APP_SECRET` / `META_INSTAGRAM_REDIRECT_URI`, a dedicated disposable Instagram Professional test account with `instagram_business_content_publish`, and a Cloudinary-hosted HTTPS JPEG test image.
+- **Browser QA gate:** **BLOCKED** for authenticated `/accounts` and `/posts` (browser session requires interactive login). `/login` verified clean in desktop/mobile and light/dark modes with zero console/network errors.
+- **AI provider smoke test:** **BLOCKED** (`AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL` unset locally).

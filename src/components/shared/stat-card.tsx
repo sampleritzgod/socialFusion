@@ -33,7 +33,7 @@ export function StatCard({
   return (
     <Card
       className={cn(
-        "group h-full gap-4 p-5 hover:-translate-y-0.5 hover:border-primary/30 dark:hover:border-[#5EBE97]/30",
+        "h-full gap-4 p-5 hover:border-primary/30 dark:hover:border-[#5EBE97]/30",
         className,
       )}
     >
@@ -41,7 +41,7 @@ export function StatCard({
         <span className="pt-0.5 text-[13px] font-medium text-muted-foreground">{title}</span>
         <span
           className={cn(
-            "flex size-9 shrink-0 items-center justify-center rounded-[10px] ring-1 ring-inset transition-transform duration-200 group-hover:scale-105",
+            "flex size-9 shrink-0 items-center justify-center rounded-[10px] ring-1 ring-inset",
             toneStyles[tone],
           )}
         >

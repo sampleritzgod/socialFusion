@@ -39,10 +39,12 @@ function initials(name: string | null, email: string) {
 export function UserMenu({
   name,
   email,
+  businessName,
   authMethods,
 }: {
   name: string | null;
   email: string;
+  businessName?: string | null;
   authMethods?: UserAuthMethods;
 }) {
   const [securityOpen, setSecurityOpen] = useState(false);
@@ -72,6 +74,11 @@ export function UserMenu({
           <DropdownMenuLabel className="flex flex-col gap-0.5 py-2">
             <span className="truncate text-sm font-semibold text-foreground">{name ?? "Account"}</span>
             <span className="truncate text-xs font-normal text-muted-foreground">{email}</span>
+            {businessName ? (
+              <span className="mt-1 truncate border-t border-border pt-1.5 text-[11px] font-normal text-muted-foreground">
+                {businessName}
+              </span>
+            ) : null}
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
           {authMethods ? (
@@ -105,8 +112,8 @@ export function UserMenu({
             <DialogHeader>
               <DialogTitle>Account security</DialogTitle>
               <DialogDescription>
-                Manage how you sign in to SocialFusion. Social page connections are managed separately
-                inside Social Accounts.
+                Manage how you sign in to SocialFusion. Social account connections are managed
+                separately in Channels.
               </DialogDescription>
             </DialogHeader>
 
@@ -147,19 +154,17 @@ export function UserMenu({
                 </div>
 
                 {!authMethods.googleLinked ? (
-                  <form action={startGoogleLinkAction}>
-                    <Button
-                      type="submit"
-                      variant="outline"
-                      size="sm"
-                      disabled={!authMethods.googleConfigured}
-                      className="w-full"
-                    >
-                      {authMethods.googleConfigured
-                        ? "Link Google account"
-                        : "Google OAuth not configured"}
-                    </Button>
-                  </form>
+                  authMethods.googleConfigured ? (
+                    <form action={startGoogleLinkAction}>
+                      <Button type="submit" variant="outline" size="sm" className="w-full">
+                        Link Google account
+                      </Button>
+                    </form>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Google sign-in is not configured on this server.
+                    </p>
+                  )
                 ) : null}
               </div>
             </div>
