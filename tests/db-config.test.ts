@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseServerEnv } from "@/config/env";
 import { SocialAccountStatus } from "@/generated/prisma/enums";
 import {
+  classifyDatabaseEndpoint,
   DatabaseConfigError,
   isPooledDatabaseUrl,
   normalizeDatabaseUrl,
@@ -19,7 +20,9 @@ const SECRET = "SUPER_SECRET_DB_PASS_98765";
 const AUTH_SECRET = "test-auth-secret-at-least-16-chars";
 
 const PRISMA_DIRECT = `postgresql://user:${SECRET}@db.prisma.io:5432/postgres?sslmode=require`;
+const PRISMA_DIRECT_SHORT = `postgres://user:${SECRET}@db.prisma.io:5432/postgres?sslmode=require`;
 const PRISMA_POOLED = `postgresql://user:${SECRET}@pooled.db.prisma.io:5432/postgres?sslmode=require`;
+const PRISMA_POOLED_SHORT = `postgres://user:${SECRET}@pooled.db.prisma.io:5432/postgres?sslmode=require`;
 const PRISMA_ACCELERATE = `prisma+postgres://accelerate.prisma-data.net/?api_key=${SECRET}`;
 const NEON_DIRECT = `postgresql://user:${SECRET}@ep-example.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`;
 const NEON_POOLED = `postgresql://user:${SECRET}@ep-example-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`;
@@ -54,17 +57,96 @@ describe("normalizeDatabaseUrl", () => {
   it("returns invalid URLs unchanged", () => {
     expect(normalizeDatabaseUrl("not-a-valid-url")).toBe("not-a-valid-url");
   });
+
+  it("strips a matching outer pair of quotes before normalizing", () => {
+    const normalized = normalizeDatabaseUrl(`"${PRISMA_DIRECT_SHORT}"`);
+    const parsed = new URL(normalized);
+    expect(parsed.protocol).toBe("postgres:");
+    expect(parsed.hostname).toBe("db.prisma.io");
+    expect(parsed.searchParams.get("sslmode")).toBe("verify-full");
+  });
 });
 
-describe("isPooledDatabaseUrl", () => {
-  it("identifies Prisma Postgres, Neon, and PgBouncer pooled URLs accurately", () => {
+describe("validatePostgresUrl", () => {
+  it("accepts both postgres:// and postgresql:// schemes for direct and pooled URLs", () => {
+    expect(validatePostgresUrl(PRISMA_DIRECT_SHORT, VERCEL_PRISMA_ENV_KEYS.direct)).toBe(
+      PRISMA_DIRECT_SHORT,
+    );
+    expect(validatePostgresUrl(PRISMA_DIRECT, VERCEL_PRISMA_ENV_KEYS.direct)).toBe(PRISMA_DIRECT);
+    expect(validatePostgresUrl(PRISMA_POOLED_SHORT, VERCEL_PRISMA_ENV_KEYS.pooled)).toBe(
+      PRISMA_POOLED_SHORT,
+    );
+    expect(validatePostgresUrl(PRISMA_POOLED, VERCEL_PRISMA_ENV_KEYS.pooled)).toBe(PRISMA_POOLED);
+  });
+
+  it("accepts values wrapped in matching single or double quotes", () => {
+    expect(validatePostgresUrl(`"${PRISMA_DIRECT_SHORT}"`, VERCEL_PRISMA_ENV_KEYS.direct)).toBe(
+      PRISMA_DIRECT_SHORT,
+    );
+    expect(validatePostgresUrl(`'${PRISMA_POOLED_SHORT}'`, VERCEL_PRISMA_ENV_KEYS.pooled)).toBe(
+      PRISMA_POOLED_SHORT,
+    );
+    expect(
+      validatePostgresUrl(`  "${PRISMA_DIRECT}"  `, VERCEL_PRISMA_ENV_KEYS.direct),
+    ).toBe(PRISMA_DIRECT);
+  });
+
+  it("rejects malformed URLs, unbalanced quotes, non-Postgres protocols, and missing hosts without leaking secrets", () => {
+    const invalidInputs = [
+      `postgres:///postgres?password=${SECRET}`,
+      `postgresql://user:${SECRET}@db.prisma.io:notaport/postgres`,
+      `"${PRISMA_DIRECT_SHORT}`,
+      `${PRISMA_DIRECT_SHORT}'`,
+      `http://user:${SECRET}@db.prisma.io:5432/postgres`,
+      `mysql://user:${SECRET}@db.prisma.io:3306/app`,
+      `not-a-url://${SECRET}`,
+      `totally-invalid-${SECRET}`,
+    ];
+
+    for (const input of invalidInputs) {
+      let caught: unknown;
+      try {
+        validatePostgresUrl(input, VERCEL_PRISMA_ENV_KEYS.direct);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(DatabaseConfigError);
+      const message = (caught as Error).message;
+      expect(message).toContain(VERCEL_PRISMA_ENV_KEYS.direct);
+      expect(message).not.toContain(SECRET);
+      expect(message).not.toContain("user:");
+      expect(message).not.toContain("db.prisma.io");
+    }
+  });
+});
+
+describe("isPooledDatabaseUrl & classifyDatabaseEndpoint", () => {
+  it("identifies Prisma Postgres, Neon, and PgBouncer pooled URLs accurately for both schemes", () => {
     expect(isPooledDatabaseUrl(PRISMA_POOLED)).toBe(true);
+    expect(isPooledDatabaseUrl(PRISMA_POOLED_SHORT)).toBe(true);
+    expect(isPooledDatabaseUrl(`"${PRISMA_POOLED_SHORT}"`)).toBe(true);
     expect(isPooledDatabaseUrl(NEON_POOLED)).toBe(true);
+    expect(isPooledDatabaseUrl("postgres://u:p@pooler.example.com:5432/app")).toBe(true);
+    expect(isPooledDatabaseUrl("postgresql://u:p@db.pooler.example.com:5432/app")).toBe(true);
     expect(isPooledDatabaseUrl("postgresql://u:p@db.example.com:6543/app")).toBe(true);
     expect(isPooledDatabaseUrl("postgresql://u:p@db.example.com:5432/app?pgbouncer=true")).toBe(true);
+    expect(isPooledDatabaseUrl("postgres://u:p@db.example.com:5432/app?pool_mode=transaction")).toBe(
+      true,
+    );
+    expect(isPooledDatabaseUrl("postgres://u:p@db.example.com:5432/app?pool_mode=statement")).toBe(
+      true,
+    );
+
     expect(isPooledDatabaseUrl(PRISMA_DIRECT)).toBe(false);
+    expect(isPooledDatabaseUrl(PRISMA_DIRECT_SHORT)).toBe(false);
+    expect(isPooledDatabaseUrl(`'${PRISMA_DIRECT_SHORT}'`)).toBe(false);
     expect(isPooledDatabaseUrl(NEON_DIRECT)).toBe(false);
     expect(isPooledDatabaseUrl(LOCAL_DIRECT)).toBe(false);
+
+    expect(classifyDatabaseEndpoint(PRISMA_POOLED_SHORT)).toBe("pooled");
+    expect(classifyDatabaseEndpoint(PRISMA_DIRECT_SHORT)).toBe("direct");
+    expect(classifyDatabaseEndpoint(NEON_POOLED)).toBe("pooled");
+    expect(classifyDatabaseEndpoint(LOCAL_DIRECT)).toBe("direct");
   });
 });
 
@@ -180,6 +262,45 @@ describe("resolveRuntimeDatabaseUrl (Vercel Prisma Postgres + local fallback)", 
     }
   });
 
+  it("rejects direct endpoints in pooled runtime vars and refuses direct Vercel fallback locally", () => {
+    expect(() =>
+      resolveRuntimeDatabaseUrl({
+        VERCEL_ENV: "production",
+        [VERCEL_PRISMA_ENV_KEYS.pooled]: PRISMA_DIRECT_SHORT,
+      }),
+    ).toThrow(/pooled PostgreSQL connection/);
+
+    expect(() =>
+      resolveRuntimeDatabaseUrl({
+        VERCEL_ENV: "preview",
+        [VERCEL_PRISMA_ENV_KEYS.pooled]: PRISMA_DIRECT,
+      }),
+    ).toThrow(/pooled PostgreSQL connection/);
+
+    expect(() =>
+      resolveRuntimeDatabaseUrl({
+        DATABASE_URL_POOLED: NEON_DIRECT,
+      }),
+    ).toThrow(/pooled PostgreSQL connection/);
+
+    expect(() =>
+      resolveRuntimeDatabaseUrl({
+        [VERCEL_PRISMA_ENV_KEYS.direct]: PRISMA_DIRECT_SHORT,
+      }),
+    ).toThrow(/Refusing to fall back to a direct or Accelerate connection/);
+  });
+
+  it("supports postgres:// pooled runtime URLs in Production, Preview, and local", () => {
+    for (const vercelEnv of ["production", "preview", undefined]) {
+      const resolved = resolveRuntimeDatabaseUrl({
+        VERCEL_ENV: vercelEnv,
+        [VERCEL_PRISMA_ENV_KEYS.pooled]: `"${PRISMA_POOLED_SHORT}"`,
+      });
+      expect(resolved.url).toBe(PRISMA_POOLED_SHORT);
+      expect(resolved.source).toBe(VERCEL_PRISMA_ENV_KEYS.pooled);
+    }
+  });
+
   it("validates parseServerEnv using Vercel integration pooled URL without requiring DATABASE_URL", () => {
     const env = parseServerEnv({
       AUTH_SECRET,
@@ -207,6 +328,17 @@ describe("resolveMigrationDatabaseUrl & resolvePrismaConfigDatasourceUrl", () =>
 
     expect(
       resolveMigrationDatabaseUrl({
+        VERCEL_ENV: "production",
+        [VERCEL_PRISMA_ENV_KEYS.direct]: `'${PRISMA_DIRECT_SHORT}'`,
+      }),
+    ).toMatchObject({
+      url: PRISMA_DIRECT_SHORT,
+      source: VERCEL_PRISMA_ENV_KEYS.direct,
+      environment: "vercel-production",
+    });
+
+    expect(
+      resolveMigrationDatabaseUrl({
         VERCEL_ENV: "preview",
         [VERCEL_PRISMA_ENV_KEYS.pooled]: PRISMA_POOLED,
         [VERCEL_PRISMA_ENV_KEYS.postgresAlias]: PRISMA_DIRECT,
@@ -218,8 +350,19 @@ describe("resolveMigrationDatabaseUrl & resolvePrismaConfigDatasourceUrl", () =>
     });
   });
 
-  it("prefers DATABASE_URL_UNPOOLED locally and allows empty string when no DB vars exist", () => {
+  it("prefers explicit SOCIALFUSION_PRODUCTION_DATABASE_URL over local DATABASE_URL_UNPOOLED, and falls back to DATABASE_URL_UNPOOLED", () => {
     expect(resolvePrismaConfigDatasourceUrl({})).toBe("");
+
+    expect(
+      resolveMigrationDatabaseUrl({
+        [VERCEL_PRISMA_ENV_KEYS.direct]: PRISMA_DIRECT_SHORT,
+        DATABASE_URL_UNPOOLED: NEON_DIRECT,
+      }),
+    ).toMatchObject({
+      url: PRISMA_DIRECT_SHORT,
+      source: VERCEL_PRISMA_ENV_KEYS.direct,
+      environment: "local",
+    });
 
     expect(
       resolveMigrationDatabaseUrl({
@@ -233,7 +376,7 @@ describe("resolveMigrationDatabaseUrl & resolvePrismaConfigDatasourceUrl", () =>
     });
   });
 
-  it("never falls back from Preview to Production/unprefixed vars and never migrates via a pooler", () => {
+  it("never falls back from Preview to Production/unprefixed vars and rejects pooled or Accelerate migration URLs", () => {
     expect(() =>
       resolveMigrationDatabaseUrl({
         VERCEL_ENV: "preview",
@@ -256,6 +399,37 @@ describe("resolveMigrationDatabaseUrl & resolvePrismaConfigDatasourceUrl", () =>
         [VERCEL_PRISMA_ENV_KEYS.direct]: PRISMA_POOLED,
       }),
     ).toThrow(/pooled connection/);
+
+    expect(() =>
+      resolveMigrationDatabaseUrl({
+        VERCEL_ENV: "production",
+        [VERCEL_PRISMA_ENV_KEYS.direct]: PRISMA_POOLED_SHORT,
+      }),
+    ).toThrow(/pooled connection/);
+
+    expect(() =>
+      resolveMigrationDatabaseUrl({
+        [VERCEL_PRISMA_ENV_KEYS.direct]: "postgres://u:p@db.example.com:6543/app",
+      }),
+    ).toThrow(/pooled connection/);
+
+    expect(() =>
+      resolveMigrationDatabaseUrl({
+        [VERCEL_PRISMA_ENV_KEYS.direct]: "postgres://u:p@db.example.com:5432/app?pgbouncer=true",
+      }),
+    ).toThrow(/pooled connection/);
+
+    expect(() =>
+      resolveMigrationDatabaseUrl({
+        [VERCEL_PRISMA_ENV_KEYS.direct]: "postgres://u:p@db.example.com:5432/app?pool_mode=transaction",
+      }),
+    ).toThrow(/pooled connection/);
+
+    expect(() =>
+      resolveMigrationDatabaseUrl({
+        [VERCEL_PRISMA_ENV_KEYS.direct]: PRISMA_ACCELERATE,
+      }),
+    ).toThrow(/prisma\+postgres:\/\//);
 
     expect(() =>
       resolveMigrationDatabaseUrl({

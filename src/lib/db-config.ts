@@ -24,6 +24,8 @@ export const STANDARD_DB_ENV_KEYS = {
 
 export type DeploymentEnvironment = "vercel-production" | "vercel-preview" | "local";
 
+export type DatabaseEndpointKind = "pooled" | "direct";
+
 export type ResolvedDatabaseUrl = {
   url: string;
   source: string;
@@ -34,6 +36,7 @@ type EnvRecord = Readonly<Record<string, string | undefined>>;
 
 const LEGACY_VERIFY_FULL_SSL_MODES = new Set(["prefer", "require", "verify-ca"]);
 const ALLOWED_PROTOCOLS = new Set(["postgres:", "postgresql:"]);
+const POOLED_MODES = new Set(["transaction", "statement"]);
 
 export class DatabaseConfigError extends Error {
   constructor(message: string) {
@@ -42,9 +45,27 @@ export class DatabaseConfigError extends Error {
   }
 }
 
+/**
+ * Trims surrounding whitespace and strips one matching outer pair of single or
+ * double quotes (common in dotenv files and shell exports). Unbalanced quotes
+ * are intentionally left intact so URL parsing rejects them.
+ */
+function stripSurroundingQuotes(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 function nonEmpty(value: string | undefined): string | undefined {
-  const trimmed = value?.trim();
-  return trimmed && trimmed.length > 0 ? trimmed : undefined;
+  if (value === undefined) return undefined;
+  const cleaned = stripSurroundingQuotes(value);
+  return cleaned.length > 0 ? cleaned : undefined;
 }
 
 function hasAnyVercelIntegrationVar(env: EnvRecord): boolean {
@@ -81,8 +102,9 @@ export function detectDeploymentEnvironment(env: EnvRecord = process.env): Deplo
  * the Node SECURITY WARNING emitted by pg v8 on stderr.
  */
 export function normalizeDatabaseUrl(rawUrl: string): string {
+  const cleaned = stripSurroundingQuotes(rawUrl);
   try {
-    const parsed = new URL(rawUrl);
+    const parsed = new URL(cleaned);
     if (!parsed.searchParams.has("uselibpqcompat")) {
       const sslMode = parsed.searchParams.get("sslmode")?.toLowerCase();
       if (sslMode && LEGACY_VERIFY_FULL_SSL_MODES.has(sslMode)) {
@@ -90,7 +112,7 @@ export function normalizeDatabaseUrl(rawUrl: string): string {
         return parsed.toString();
       }
     }
-    return rawUrl;
+    return cleaned;
   } catch {
     return rawUrl;
   }
@@ -98,33 +120,52 @@ export function normalizeDatabaseUrl(rawUrl: string): string {
 
 /**
  * Detects known managed PostgreSQL pooler endpoints so migrations never run
- * silently through a transaction/connection pooler.
+ * silently through a transaction/connection pooler and runtime traffic uses
+ * pooled endpoints when required.
  */
 export function isPooledDatabaseUrl(rawUrl: string): boolean {
   try {
-    const parsed = new URL(rawUrl.trim());
+    const parsed = new URL(stripSurroundingQuotes(rawUrl));
     const hostname = parsed.hostname.toLowerCase();
+    if (hostname === "pooled.db.prisma.io") return true;
     if (hostname.startsWith("pooled.")) return true;
+    if (hostname.startsWith("pooler.")) return true;
     if (hostname.includes("-pooler.")) return true;
     if (hostname.includes(".pooler.")) return true;
     if (parsed.port === "6543") return true;
     if (parsed.searchParams.get("pgbouncer")?.toLowerCase() === "true") return true;
+    const poolMode = parsed.searchParams.get("pool_mode")?.toLowerCase();
+    if (poolMode && POOLED_MODES.has(poolMode)) return true;
     return false;
   } catch {
     return false;
   }
 }
 
+/** Classifies a PostgreSQL connection URL as `"pooled"` or `"direct"`. */
+export function classifyDatabaseEndpoint(rawUrl: string): DatabaseEndpointKind {
+  return isPooledDatabaseUrl(rawUrl) ? "pooled" : "direct";
+}
+
 /**
- * Validates that an env variable holds a direct PostgreSQL URL (`postgres://`
- * or `postgresql://`) rather than `prisma+postgres://` or malformed text.
- * Never includes the raw value in error messages.
+ * Validates that an env variable holds a PostgreSQL URL (`postgres://` or
+ * `postgresql://`) rather than `prisma+postgres://` or malformed text.
+ * Strips a single matching outer quote pair before parsing.
+ * Never includes the raw value, credentials, or hostname in error messages.
  */
 export function validatePostgresUrl(rawUrl: string, varName: string): string {
-  const trimmed = rawUrl.trim();
+  const cleaned = stripSurroundingQuotes(rawUrl);
+  if (
+    cleaned.startsWith('"') ||
+    cleaned.startsWith("'") ||
+    cleaned.endsWith('"') ||
+    cleaned.endsWith("'")
+  ) {
+    throw new DatabaseConfigError(`${varName} is not a valid PostgreSQL connection URL.`);
+  }
   let parsed: URL;
   try {
-    parsed = new URL(trimmed);
+    parsed = new URL(cleaned);
   } catch {
     throw new DatabaseConfigError(`${varName} is not a valid PostgreSQL connection URL.`);
   }
@@ -143,7 +184,17 @@ export function validatePostgresUrl(rawUrl: string, varName: string): string {
   if (!parsed.hostname) {
     throw new DatabaseConfigError(`${varName} is missing a database hostname.`);
   }
-  return trimmed;
+  return cleaned;
+}
+
+function assertPooledRuntimeUrl(rawUrl: string, varName: string): string {
+  const validated = validatePostgresUrl(rawUrl, varName);
+  if (!isPooledDatabaseUrl(validated)) {
+    throw new DatabaseConfigError(
+      `${varName} must point to a pooled PostgreSQL connection for runtime traffic.`,
+    );
+  }
+  return validated;
 }
 
 function assertDirectMigrationUrl(rawUrl: string, varName: string): string {
@@ -160,15 +211,16 @@ function assertDirectMigrationUrl(rawUrl: string, varName: string): string {
  * Resolves the PostgreSQL connection used for application runtime traffic.
  *
  * Isolation rules:
- * - Vercel Preview: ONLY accepts `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED`.
+ * - Vercel Preview: ONLY accepts a pooled `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED`.
  *   Never falls back to unprefixed/Production variables or direct connections.
- * - Vercel Production: prefers `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED`.
+ * - Vercel Production: prefers a pooled `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED`.
  *   If any `SOCIALFUSION_PRODUCTION_*` integration var exists, fails closed
- *   without falling back to direct/Accelerate URLs. Otherwise accepts
- *   `DATABASE_URL_POOLED` only (pooled connection required in Production).
- * - Local dev: prefers `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED`, then
- *   `DATABASE_URL_POOLED`, then `DATABASE_URL`, then
- *   `SOCIALFUSION_PRODUCTION_DATABASE_URL`.
+ *   without falling back to direct/Accelerate URLs. Otherwise accepts a pooled
+ *   `DATABASE_URL_POOLED` only.
+ * - Local dev: prefers a pooled `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED`.
+ *   Never falls back to direct `SOCIALFUSION_PRODUCTION_DATABASE_URL` or
+ *   Accelerate URLs. When standard local variables are used, accepts pooled
+ *   `DATABASE_URL_POOLED` or local `DATABASE_URL` for local dev compatibility.
  */
 export function resolveRuntimeDatabaseUrl(env: EnvRecord = process.env): ResolvedDatabaseUrl {
   const environment = detectDeploymentEnvironment(env);
@@ -181,7 +233,7 @@ export function resolveRuntimeDatabaseUrl(env: EnvRecord = process.env): Resolve
       );
     }
     return {
-      url: validatePostgresUrl(previewPooled, VERCEL_PRISMA_ENV_KEYS.pooled),
+      url: assertPooledRuntimeUrl(previewPooled, VERCEL_PRISMA_ENV_KEYS.pooled),
       source: VERCEL_PRISMA_ENV_KEYS.pooled,
       environment,
     };
@@ -191,7 +243,7 @@ export function resolveRuntimeDatabaseUrl(env: EnvRecord = process.env): Resolve
     const vercelPooled = nonEmpty(env[VERCEL_PRISMA_ENV_KEYS.pooled]);
     if (vercelPooled) {
       return {
-        url: validatePostgresUrl(vercelPooled, VERCEL_PRISMA_ENV_KEYS.pooled),
+        url: assertPooledRuntimeUrl(vercelPooled, VERCEL_PRISMA_ENV_KEYS.pooled),
         source: VERCEL_PRISMA_ENV_KEYS.pooled,
         environment,
       };
@@ -206,7 +258,7 @@ export function resolveRuntimeDatabaseUrl(env: EnvRecord = process.env): Resolve
     const standardPooled = nonEmpty(env[STANDARD_DB_ENV_KEYS.pooled]);
     if (standardPooled) {
       return {
-        url: validatePostgresUrl(standardPooled, STANDARD_DB_ENV_KEYS.pooled),
+        url: assertPooledRuntimeUrl(standardPooled, STANDARD_DB_ENV_KEYS.pooled),
         source: STANDARD_DB_ENV_KEYS.pooled,
         environment,
       };
@@ -218,26 +270,47 @@ export function resolveRuntimeDatabaseUrl(env: EnvRecord = process.env): Resolve
   }
 
   // Local development
-  const candidates: readonly (readonly [string, string | undefined])[] = [
-    [VERCEL_PRISMA_ENV_KEYS.pooled, nonEmpty(env[VERCEL_PRISMA_ENV_KEYS.pooled])],
-    [STANDARD_DB_ENV_KEYS.pooled, nonEmpty(env[STANDARD_DB_ENV_KEYS.pooled])],
-    [STANDARD_DB_ENV_KEYS.url, nonEmpty(env[STANDARD_DB_ENV_KEYS.url])],
-    [VERCEL_PRISMA_ENV_KEYS.direct, nonEmpty(env[VERCEL_PRISMA_ENV_KEYS.direct])],
-  ];
-  for (const [source, value] of candidates) {
-    if (value) {
-      return {
-        url: validatePostgresUrl(value, source),
-        source,
-        environment,
-      };
-    }
+  const vercelPooled = nonEmpty(env[VERCEL_PRISMA_ENV_KEYS.pooled]);
+  if (vercelPooled) {
+    return {
+      url: assertPooledRuntimeUrl(vercelPooled, VERCEL_PRISMA_ENV_KEYS.pooled),
+      source: VERCEL_PRISMA_ENV_KEYS.pooled,
+      environment,
+    };
   }
 
-  if (nonEmpty(env[VERCEL_PRISMA_ENV_KEYS.accelerate])) {
+  const standardPooled = nonEmpty(env[STANDARD_DB_ENV_KEYS.pooled]);
+  const standardUrl = nonEmpty(env[STANDARD_DB_ENV_KEYS.url]);
+
+  if (hasAnyVercelIntegrationVar(env) && !standardPooled && !standardUrl) {
+    if (
+      nonEmpty(env[VERCEL_PRISMA_ENV_KEYS.accelerate]) &&
+      !nonEmpty(env[VERCEL_PRISMA_ENV_KEYS.direct]) &&
+      !nonEmpty(env[VERCEL_PRISMA_ENV_KEYS.postgresAlias])
+    ) {
+      throw new DatabaseConfigError(
+        `${VERCEL_PRISMA_ENV_KEYS.accelerate} uses the prisma+postgres:// Accelerate protocol and cannot be used as the @prisma/adapter-pg runtime URL. Set ${VERCEL_PRISMA_ENV_KEYS.pooled} or ${STANDARD_DB_ENV_KEYS.url}.`,
+      );
+    }
     throw new DatabaseConfigError(
-      `${VERCEL_PRISMA_ENV_KEYS.accelerate} uses the prisma+postgres:// Accelerate protocol and cannot be used as the @prisma/adapter-pg runtime URL. Set ${VERCEL_PRISMA_ENV_KEYS.pooled} or ${STANDARD_DB_ENV_KEYS.url}.`,
+      `Runtime requires ${VERCEL_PRISMA_ENV_KEYS.pooled} when Vercel Prisma Postgres integration variables are present. Refusing to fall back to a direct or Accelerate connection.`,
     );
+  }
+
+  if (standardPooled) {
+    return {
+      url: assertPooledRuntimeUrl(standardPooled, STANDARD_DB_ENV_KEYS.pooled),
+      source: STANDARD_DB_ENV_KEYS.pooled,
+      environment,
+    };
+  }
+
+  if (standardUrl) {
+    return {
+      url: validatePostgresUrl(standardUrl, STANDARD_DB_ENV_KEYS.url),
+      source: STANDARD_DB_ENV_KEYS.url,
+      environment,
+    };
   }
 
   throw new DatabaseConfigError(
@@ -255,9 +328,10 @@ export function resolveRuntimeDatabaseUrl(env: EnvRecord = process.env): Resolve
  * - Vercel Production: prefers `SOCIALFUSION_PRODUCTION_DATABASE_URL`, then
  *   `SOCIALFUSION_PRODUCTION_POSTGRES_URL`. If no integration vars exist, checks
  *   `DATABASE_URL_UNPOOLED` then `DATABASE_URL` (must be non-pooled).
- * - Local dev: prefers `DATABASE_URL_UNPOOLED` (preserving local Neon direct
- *   migration config), then `SOCIALFUSION_PRODUCTION_DATABASE_URL`, then
- *   `SOCIALFUSION_PRODUCTION_POSTGRES_URL`, then `DATABASE_URL` (must be non-pooled).
+ * - Local dev: prefers `SOCIALFUSION_PRODUCTION_DATABASE_URL`, then
+ *   `SOCIALFUSION_PRODUCTION_POSTGRES_URL` (so an explicit Vercel CLI override
+ *   is not shadowed by local `.env`), then `DATABASE_URL_UNPOOLED`, then
+ *   `DATABASE_URL` (must be non-pooled).
  */
 export function resolveMigrationDatabaseUrl(env: EnvRecord = process.env): ResolvedDatabaseUrl {
   const environment = detectDeploymentEnvironment(env);
@@ -332,9 +406,9 @@ export function resolveMigrationDatabaseUrl(env: EnvRecord = process.env): Resol
 
   // Local development
   const candidates: readonly (readonly [string, string | undefined])[] = [
-    [STANDARD_DB_ENV_KEYS.unpooled, nonEmpty(env[STANDARD_DB_ENV_KEYS.unpooled])],
     [VERCEL_PRISMA_ENV_KEYS.direct, nonEmpty(env[VERCEL_PRISMA_ENV_KEYS.direct])],
     [VERCEL_PRISMA_ENV_KEYS.postgresAlias, nonEmpty(env[VERCEL_PRISMA_ENV_KEYS.postgresAlias])],
+    [STANDARD_DB_ENV_KEYS.unpooled, nonEmpty(env[STANDARD_DB_ENV_KEYS.unpooled])],
     [STANDARD_DB_ENV_KEYS.url, nonEmpty(env[STANDARD_DB_ENV_KEYS.url])],
   ];
   for (const [source, value] of candidates) {
