@@ -1,7 +1,7 @@
 # SocialFusion Release Readiness
 
-**Audit date:** 28 Dec 2026
-**Decision:** Blocked for production push. Consolidated changes are on local `main`; no push or deployment was performed.
+**Audit date:** 28 Dec 2026 (Production database migration section updated **29 Dec 2026**)
+**Decision:** Blocked for production push. All 8 schema migrations were applied to Production Prisma Postgres (`prisma-postgres-byzantine-cable`) on 29 Dec 2026 using a newly generated additional Prisma Console Direct URL (schema only; no Neon data transfer), and a newly generated additional Prisma Console Pooled URL connected via a PostgreSQL client. However, the Vercel integration-managed `SOCIALFUSION_PRODUCTION_DATABASE_URL` and `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` values have **not** yet been independently verified at runtime (the Vercel CLI could not pull five Production secrets). Consolidated changes remain on local `main`; no push or live deployment was performed.
 
 ## Repository and Git
 
@@ -18,26 +18,27 @@
 | `npm ci` | Passed; Prisma Client generated. Lockfile unchanged. |
 | `npm run lint` | Passed. |
 | `npm run typecheck` | Passed. |
-| `npm test` | Passed: 37 test files, 221 tests. PostgreSQL tests used the guarded isolated local test database. No production database was used for tests. |
+| `npm test` (29 Dec 2026) | Passed: **37 test files, 237 tests** (superseding the **28 Dec 2026** audit run of 37 test files, 221 tests). PostgreSQL tests used the guarded isolated local test database. No production database was used for tests. |
 | `npm run build` | Passed with Next.js 16.4.6; public homepage and legal routes included. |
-| `npx prisma migrate status` | Read-only check: 8 migrations found and up to date on the locally configured Neon target. This is not evidence about Vercel Production. |
+| `npx prisma migrate status` (legacy/local Neon) | Read-only check: 8 migrations found and up to date on the legacy/local Neon dev target only (Neon is not Production). |
+| Production Prisma Postgres (`prisma-postgres-byzantine-cable`) — 29 Dec 2026 | **Schema migrated via Console Direct URL:** A newly generated additional Prisma Console Direct URL connected and applied all 8 existing committed migrations on **December 29, 2026** (migrated schema only; no application data was transferred from Neon). A newly generated additional Prisma Console Pooled URL connected via a PostgreSQL client. The Vercel integration-managed `SOCIALFUSION_PRODUCTION_DATABASE_URL` and `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` values have **not** yet been independently verified at runtime (Vercel CLI could not pull five Production secrets). |
 
 ## Redacted environment audit
 
-No variable values are included here. “Present” means present in the local ignored `.env`; `.env.local` was absent. Production assignments could not be inspected because the Vercel CLI session requires sign-in.
+No variable values are included here. “Present” means present in the local ignored `.env`; `.env.local` was absent. On **29 Dec 2026**, `vercel env run` was successfully executed, a newly generated additional Prisma Console Direct URL applied all 8 migrations to Production Prisma Postgres, and a newly generated additional Prisma Console Pooled URL connected via a PostgreSQL client. However, the Vercel CLI could not pull five Production secrets, and the Vercel integration-managed `SOCIALFUSION_PRODUCTION_DATABASE_URL` and `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` values (along with other Production environment variables) have **not** yet been independently verified at runtime.
 
 | Variable | Present locally | Format valid | Required environment | Status |
 |---|---:|---|---|---|
 | `AUTH_GOOGLE_ID` | Yes | Yes, Google Web Client ID shape | Local, Preview, Production | Local format okay; client/secret pairing and console settings unverified. |
 | `AUTH_GOOGLE_SECRET` | Yes | Plausible opaque secret; no Stripe-style key prefix | Local, Preview, Production | Cannot verify that it belongs to the configured client. |
 | `AUTH_SECRET` | Yes | Yes; sufficient length and distinct from other configured secrets | Local, Preview, Production | Local value passes basic checks; Production unknown. |
-| `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` | No | N/A | Vercel Production & Preview runtime | Managed by Vercel Marketplace Prisma Postgres (`prisma-postgres-byzantine-cable`). Primary pooled runtime URL; Preview receives isolated branch URLs. |
-| `SOCIALFUSION_PRODUCTION_DATABASE_URL` | No | N/A | Vercel Production & Preview migrations | Managed by Vercel Marketplace Prisma Postgres. Primary direct TCP URL used by `prisma.config.ts`. |
+| `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` | No | Unverified (CLI could not pull) | Vercel Production & Preview runtime | Vercel Marketplace Prisma Postgres (`prisma-postgres-byzantine-cable`). Primary pooled runtime variable. Only a separate newly generated additional Prisma Console Pooled URL was tested via a PostgreSQL client; this Vercel-managed value has **not** yet been independently verified at runtime. Preview is configured for isolated Preview databases and never falls back to Production; a live Preview runtime connection has not yet been independently tested. |
+| `SOCIALFUSION_PRODUCTION_DATABASE_URL` | No | Unverified (CLI could not pull) | Vercel Production & Preview migrations | Primary direct TCP variable used by `prisma.config.ts`. Only a separate newly generated additional Prisma Console Direct URL was used to apply all 8 migrations on 29 Dec 2026 (schema only); this Vercel-managed value has **not** yet been independently verified at runtime. Preview is configured for isolated Preview databases; a live Preview runtime connection has not yet been independently tested. |
 | `SOCIALFUSION_PRODUCTION_POSTGRES_URL` | No | N/A | Vercel Production & Preview migrations | Direct TCP fallback alias managed by Vercel integration. |
 | `SOCIALFUSION_PRODUCTION_PRISMA_DATABASE_URL` | No | N/A | Unused | Accelerate protocol (`prisma+postgres://...`); explicitly rejected by `@prisma/adapter-pg` and direct CLI migrations. |
-| `DATABASE_URL` | Yes | Yes; PostgreSQL pooled host | Local dev only | Local Neon connection configured. Do **not** duplicate in Vercel Preview. |
-| `DATABASE_URL_POOLED` | No | N/A | Optional local / legacy Production | Optional locally; superseded by `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` on Vercel. |
-| `DATABASE_URL_UNPOOLED` | Yes | Yes; direct PostgreSQL host | Local Prisma migrations | Local direct Neon migration connection configured. |
+| `DATABASE_URL` | Yes | Yes; PostgreSQL pooled host | Legacy/local dev only | Legacy/local Neon connection configured (not Production). Do **not** duplicate in Vercel Preview. |
+| `DATABASE_URL_POOLED` | No | N/A | Optional local / legacy only | Optional locally; superseded by `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` in Production and Preview. |
+| `DATABASE_URL_UNPOOLED` | Yes | Yes; direct PostgreSQL host | Legacy/local Prisma migrations only | Legacy/local direct Neon migration connection (not Production). |
 | `META_APP_ID` | Yes | Yes, numeric ID shape | Local, Preview, Production | Local Facebook config present; production console and access status unknown. |
 | `META_APP_SECRET` | Yes | Opaque secret present | Local, Preview, Production | Pairing and production assignment unverified. |
 | `META_GRAPH_API_VERSION` | Yes | Yes, `vN.N` shape | Local, Preview, Production | Local value passes format check. |
@@ -60,9 +61,9 @@ No variable values are included here. “Present” means present in the local i
 - `.env` is ignored and not tracked; `.env.example` is the only tracked env file found. No `.env.local` file was present.
 - A scan across available Git history for common live/test Stripe, Google API, GitHub, AWS, PEM, and OAuth-secret token patterns found no matches. This is a pattern scan, not a guarantee against every secret format.
 - Local Google ID format is valid and the local Google secret does not use the suspected `sk_live_` or `sk_test_` shape. Vercel values could not be checked, so any previously seen console-field mix-up remains unresolved there.
-- Runtime (`src/lib/db-config.ts` → `src/config/env.ts` → `src/lib/db.ts`) prefers `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` and fails closed if missing in Production (when integration vars exist) or Preview (never falling back to unprefixed/Production variables). Prisma CLI (`prisma.config.ts`) requires a direct non-pooled PostgreSQL URL (`SOCIALFUSION_PRODUCTION_DATABASE_URL` / `_POSTGRES_URL` on Vercel, `DATABASE_URL_UNPOOLED` locally) and refuses pooled or `prisma+postgres://` Accelerate URLs.
+- Runtime (`src/lib/db-config.ts` → `src/config/env.ts` → `src/lib/db.ts`) accepts `postgres://` and `postgresql://` URLs, requires a pooled endpoint (`SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED`) in Production and Preview, and fails closed if missing (never falling back to unprefixed/Production/direct variables). Prisma CLI (`prisma.config.ts`) requires a direct non-pooled PostgreSQL URL (`SOCIALFUSION_PRODUCTION_DATABASE_URL` / `_POSTGRES_URL` on Vercel, `DATABASE_URL_UNPOOLED` locally) and refuses pooled endpoints (`pooled.db.prisma.io`, PgBouncer/pooler hosts) and `prisma+postgres://` Accelerate URLs.
 - No automatic Production migration is attached to `npm run build`.
-- No production environment values were pulled into the repository or printed. Vercel CLI reported that login is required; no `vercel env pull` was run.
+- No production environment values were committed to the repository or printed. On **29 Dec 2026**, `vercel env run` was successfully executed against Production, while five Production secrets could not be pulled by the CLI; not all Production environment variables have been independently verified.
 
 ## Public website and legal routes
 
@@ -85,15 +86,16 @@ The currently deployed `socialfusion.in` was observed redirecting `/` to `/login
 
 ## Vercel and external production checks
 
-- Vercel project linkage, Production branch, Production/Preview variable assignments, current deployment commit, and project domains remain unverified because CLI authentication expired. The repository does not contain `.vercel/project.json`.
+- **Production database (29 Dec 2026):** Production uses **Vercel Marketplace Prisma Postgres (`prisma-postgres-byzantine-cable`)**. A newly generated additional Prisma Console Direct URL successfully connected and all 8 existing migrations were applied on December 29, 2026 using that direct connection (migrated schema only; no application data was transferred from Neon). A newly generated additional Prisma Console Pooled URL successfully connected using a PostgreSQL client. The Vercel integration-managed `SOCIALFUSION_PRODUCTION_DATABASE_URL` and `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` values have **not** yet been independently verified at runtime (the Vercel CLI could not pull five Production secrets). Neon remains only as a legacy/local development configuration.
+- **Deployment & remaining Vercel checks:** On **29 Dec 2026**, `vercel env run` was successfully executed against Production, but five Production secrets could not be pulled by the CLI; not all Production environment variables have been independently verified. Live deployment from consolidated `main`, Git push, Production branch/domain settings, and a live Preview runtime connection remain unverified.
 - The intended configuration is Production branch `main`, domains `socialfusion.in` and `www.socialfusion.in`, and exact callbacks documented in `docs/PRODUCTION_SETUP.md`.
-- No production migration, deploy, or Git push was performed. The read-only Neon status belongs only to the configured local target.
+- Preview is configured for isolated Preview databases under `SOCIALFUSION_PRODUCTION_*` and must never fall back to Production database credentials. A live Preview runtime connection has not yet been independently tested.
 - If DNS is managed in Hostinger, confirm the apex and `www` records point to the Vercel project after Vercel confirms the expected domains. No Hostinger account configuration was available in this audit.
 
 ## Release blockers and next steps
 
-1. Sign in to Vercel locally and link the intended project. Inspect Production branch, domain assignments, deployment commit, and environment-variable **names and environments** without displaying or pulling secrets. Confirm Production is set to `main`.
-2. In Vercel (`social-fusion`), confirm the `prisma-postgres-byzantine-cable` (`SOCIALFUSION_PRODUCTION`) integration variables are present in both **Production** and **Preview** (without displaying secrets), verify **no** stale manual `DATABASE_URL*` overrides exist in Preview that could mask Preview DB isolation, confirm backup/restore readiness, and run read-only `npx vercel env run -e production -- npx prisma migrate status` before deciding whether to run `db:deploy`. Do not run migrations until target and backup are verified.
+1. Inspect the linked Vercel project and Vercel Dashboard to review Production branch, domain assignments, deployment commit, and environment-variable **names and environments** (including the five Production secrets that the CLI could not pull) without displaying or pulling secrets. Confirm Production is set to `main`.
+2. **Database schema migration completed (29 Dec 2026):** All 8 existing migrations were applied to Production `prisma-postgres-byzantine-cable` using a newly generated additional Prisma Console Direct URL (migrated schema only; no Neon data transfer), and a newly generated additional Prisma Console Pooled URL connected via a PostgreSQL client. Remaining database verification: independently verify the Vercel integration-managed `SOCIALFUSION_PRODUCTION_DATABASE_URL` and `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` values at runtime, verify **no** stale manual `DATABASE_URL*` overrides exist in **Preview** (so Preview never masks its isolated database or falls back to Production), independently test a live Preview runtime connection, and confirm backup/restore readiness before adding real customer data.
 3. In Google Cloud, verify the Web Client ID/secret pairing, exact production callback `https://socialfusion.in/api/auth/callback/google`, OAuth branding, external audience, verified domain, privacy/terms URLs, and publishing status. Keep Preview credentials appropriately separated.
 4. In Meta, verify Facebook and Instagram product settings, exact production callbacks, permissions, Page test account, and App Review/Advanced Access. Complete a controlled test only after those checks.
 5. Replace every legal placeholder with the actual operator, contact, effective date, provider, retention, and terms information; have the operator review it. Define a monitored deletion request and safe operational process before advertising deletion support.

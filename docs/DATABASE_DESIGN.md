@@ -1,6 +1,6 @@
 # SocialFusion — Database Design
 
-**Status:** Aligned to local `main` (28 Dec 2026) · **Database:** Neon application target / isolated local PostgreSQL test DB · **ORM:** Prisma 7.10.1 (`@prisma/adapter-pg`).
+**Status:** Aligned to local `main` (29 Dec 2026) · **Production & Preview DB:** Vercel Marketplace Prisma Postgres (`prisma-postgres-byzantine-cable`; Preview configured for isolated branch DBs; live Preview runtime connection not yet independently tested) · **Legacy/local dev DB:** Neon / local PostgreSQL · **Integration test DB:** isolated local Docker PostgreSQL (`socialfusion_test`) · **ORM:** Prisma 7.10.1 (`@prisma/adapter-pg`).
 **Source of truth:** [prisma/schema.prisma](../prisma/schema.prisma) and 8 committed migrations:
 1. [20261207000000_init](../prisma/migrations/20261207000000_init/migration.sql)
 2. [20261221000000_enforce_media_post_same_org](../prisma/migrations/20261221000000_enforce_media_post_same_org/migration.sql)
@@ -11,7 +11,9 @@
 7. [20261227010000_stage_4_media_adaptation](../prisma/migrations/20261227010000_stage_4_media_adaptation/migration.sql)
 8. [20261227020000_stage_5_publishing_engine_hardening](../prisma/migrations/20261227020000_stage_5_publishing_engine_hardening/migration.sql)
 
-All 8 migrations are confirmed applied and up to date on the configured Neon dev database (`neondb`, verified via `npx prisma migrate status` using `DATABASE_URL_UNPOOLED`).
+- **Production (`prisma-postgres-byzantine-cable`, 29 Dec 2026):** a newly generated additional Prisma Console Direct URL successfully connected and all 8 committed migrations were applied on **December 29, 2026** using that direct connection (migrated schema only; no application data was transferred from Neon). A newly generated additional Prisma Console Pooled URL successfully connected using a PostgreSQL client. The Vercel integration-managed `SOCIALFUSION_PRODUCTION_DATABASE_URL` and `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` values have **not** yet been independently verified at runtime (the Vercel CLI could not pull five Production secrets).
+- **Preview:** configured for isolated Preview databases under the `SOCIALFUSION_PRODUCTION_*` variable names and must **never** fall back to Production database credentials. A live Preview runtime connection has not yet been independently tested.
+- **Legacy/local development (Neon):** Neon (`neondb`) remains only as a legacy/local development configuration (verified separately via `npx prisma migrate status` using `DATABASE_URL_UNPOOLED`).
 
 ## 1. Current Implemented Schema (`prisma/schema.prisma`)
 
@@ -91,9 +93,11 @@ IDs use `cuid()` strings (`TEXT`). Timestamps use `TIMESTAMP(3)` (UTC).
 14. **`AiDailyQuota`** *(added in `20261226010000_stage_3_ai_content_intelligence`)* — `id`, `organizationId`, `usageDate` (UTC `YYYY-MM-DD`), `requestCount` (default `0`), `createdAt`, `updatedAt`. Unique `(organizationId, usageDate)`; index `(usageDate)`.
 15. **`AiUsageLog`** *(added in `20261226010000_stage_3_ai_content_intelligence`)* — metadata-only log (`id`, `organizationId`, `userId`, `provider`, `model`, `usageDate`, `status`, `inputTokens?`, `outputTokens?`, `errorCode?`, `createdAt`, `finishedAt?`). Never stores prompts or AI response text. Indexes `(organizationId, usageDate)`, `(organizationId, createdAt)`, `(userId)`.
 
-### Schema & Migration Agreement Check (28 Dec 2026)
+### Schema & Migration Agreement Check (29 Dec 2026)
 - `prisma/schema.prisma` matches `20261224010000_stage_f1_facebook_publishing/migration.sql`, `20261226010000_stage_3_ai_content_intelligence/migration.sql`, `20261227010000_stage_4_media_adaptation/migration.sql`, and `20261227020000_stage_5_publishing_engine_hardening/migration.sql`.
-- A read-only `npx prisma migrate status` against the locally configured Neon target (via direct `DATABASE_URL_UNPOOLED`): **8 migrations found, database schema up to date**. This does not identify or verify the Vercel Production database.
+- **Production (`prisma-postgres-byzantine-cable`):** All 8 committed migrations were successfully applied on **December 29, 2026** using a newly generated additional Prisma Console Direct URL (migrated schema only — no application data was transferred from Neon), and a newly generated additional Prisma Console Pooled URL successfully connected using a PostgreSQL client. The Vercel integration-managed `SOCIALFUSION_PRODUCTION_DATABASE_URL` and `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` values have **not** yet been independently verified at runtime (the Vercel CLI could not pull five Production secrets).
+- **Routing & isolation (`src/lib/db-config.ts`):** Runtime uses `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` (pooled) and Prisma CLI migrations use `SOCIALFUSION_PRODUCTION_DATABASE_URL` (direct; fallback `SOCIALFUSION_PRODUCTION_POSTGRES_URL`). `SOCIALFUSION_PRODUCTION_PRISMA_DATABASE_URL` (`prisma+postgres://` Accelerate) is unused and rejected. Preview environments are configured for isolated Preview databases under `SOCIALFUSION_PRODUCTION_*` and never fall back to Production credentials; a live Preview runtime connection has not yet been independently tested.
+- **Legacy/local dev (Neon):** A separate read-only `npx prisma migrate status` against the legacy/local Neon dev target (`DATABASE_URL_UNPOOLED`) also reported 8 migrations found and up to date. Neon is not the Production database.
 
 ## 2. Planned Future Schema Additions (Not Implemented Yet)
 | Planned Addition | Purpose | Target Phase |

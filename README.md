@@ -2,7 +2,7 @@
 
 A multi-tenant SaaS workspace for planning, reviewing, previewing, and publishing social media content from one place.
 
-> **Status (28 Dec 2026):** Core workspace, content, approvals, media, OAuth integrations, and Facebook/Instagram publishing code are present on local `main`. Release checks and external provider readiness are tracked in [docs/RELEASE_READINESS.md](docs/RELEASE_READINESS.md). This checkout has not been deployed from the consolidated `main` commit.
+> **Status (29 Dec 2026):** Core workspace, content, approvals, media, OAuth integrations, and Facebook/Instagram publishing code are present on local `main`. On **29 Dec 2026**, the Production database schema was migrated to **Vercel Marketplace Prisma Postgres (`prisma-postgres-byzantine-cable`)**: a newly generated additional Prisma Console Direct URL connected and applied all 8 existing migrations (migrated schema only; no application data was transferred from Neon), and a newly generated additional Prisma Console Pooled URL connected via a PostgreSQL client. The Vercel integration-managed `SOCIALFUSION_PRODUCTION_DATABASE_URL` and `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` values have **not** yet been independently verified at runtime (the Vercel CLI could not pull five Production secrets). Release checks and external provider readiness are tracked in [docs/RELEASE_READINESS.md](docs/RELEASE_READINESS.md). This checkout has not been deployed from the consolidated `main` commit.
 > SocialFusion supports email/password and Google OAuth sign-in (Auth.js v5 JWT, persistent DB `User.id`, no unsafe auto-linking, explicit authenticated Google linking), multi-tenant organizations with 4-role RBAC, Midnight Emerald light/dark UI, a platform-agnostic integration registry (`src/services/platforms/*`), official OAuth connections for **Facebook Pages** and **Instagram Professional accounts (Business & Creator)** with AES-256-GCM encrypted token storage, a **Media Library** with **Stage 4 Lightweight Media Adaptation** (Sharp server-side EXIF-aware crop/resize/format adaptation across 6 presets saving derivatives without modifying originals), a **Unified Publish Composer** with isolated per-platform captions, approximation previews, inline upload, and direct `Save draft` / `Submit for approval`, **Stage 3 AI Content Intelligence** (organization-scoped **Brand Voice** profile, OpenAI-compatible server-side caption assistant with daily quota metering and explicit user review/apply), a timezone-safe **Content Calendar**, an **Approval Workflow**, guarded Facebook Page publishing, and single-image Instagram feed publishing code. Automated coverage is described in the roadmap; this release audit did not publish a live provider post.
 >
 > **Important:** Automated scheduling workers (**Stage 8**), LinkedIn/YouTube/X integrations, Instagram Reels/Stories/video/carousel publishing, AI image generation/background removal, video editing/subtitles, analytics sync, and billing are **not implemented yet**. External **live Instagram publishing** (`META_INSTAGRAM_APP_ID` / `META_INSTAGRAM_APP_SECRET` unset locally, no disposable Professional test account connected) and **real AI API smoke tests** (`AI_API_KEY` / `AI_BASE_URL` / `AI_MODEL` unset locally) have **not** been executed in this environment. Authenticated browser QA on `/accounts` and `/posts` remains pending interactive sign-in.
@@ -35,7 +35,7 @@ When unset, the UI shows a clear configuration message and fails closed (`503`) 
 
 ## Production deployment
 
-See [docs/PRODUCTION_SETUP.md](docs/PRODUCTION_SETUP.md) for the Vercel + Neon setup, production migration commands, required environment variables, Google OAuth callback, and Meta Facebook/Instagram redirect URIs.
+See [docs/PRODUCTION_SETUP.md](docs/PRODUCTION_SETUP.md) for the Vercel Marketplace Prisma Postgres (`prisma-postgres-byzantine-cable`) setup, production migration commands, required environment variables, Preview isolation rules, Google OAuth callback, and Meta Facebook/Instagram redirect URIs.
 
 ## External OAuth Setup (Required for Real Connections)
 1. **Google Cloud OAuth (Application Sign-In):**
@@ -64,7 +64,7 @@ See [docs/PRODUCTION_SETUP.md](docs/PRODUCTION_SETUP.md) for the Vercel + Neon s
 - **Framework:** Next.js 16.4.6 (App Router, Cache Components, Partial Prefetching), React 19.3.0, TypeScript (strict)
 - **UI:** Tailwind CSS 4.3.3, Radix/shadcn-style components, Lucide, Recharts (installed; no charts wired yet)
 - **Forms & validation:** React Hook Form, Zod 4
-- **Database & ORM:** Neon PostgreSQL (dev app DB), Prisma 7.10.1 (`@prisma/adapter-pg`). Local Docker PostgreSQL 16 is used only for isolated `socialfusion_test` integration tests.
+- **Database & ORM:** Production uses **Vercel Marketplace Prisma Postgres (`prisma-postgres-byzantine-cable`)**; Preview is **configured for isolated Preview databases** (a live Preview runtime connection has not yet been independently tested); legacy/local development uses Neon or local PostgreSQL. ORM is Prisma 7.10.1 (`@prisma/adapter-pg`). Local Docker PostgreSQL 16 is used only for isolated `socialfusion_test` integration tests.
 - **Media & image processing:** Cloudinary (signed REST API when configured) with private local dev fallback (`.data/media`), fails closed (`503`) in production; **Sharp** (`serverExternalPackages: ["sharp"]`) for EXIF-aware cropping, compression, transparency preservation, and derivative creation.
 - **Authentication:** Auth.js v5 (`next-auth@5.0.0-beta.32`) Credentials (`bcryptjs` cost 12) + Google OAuth with JWT sessions (7-day `maxAge`).
 - **Testing & tooling:** Vitest 5, ESLint 9, npm
@@ -73,7 +73,7 @@ See [docs/PRODUCTION_SETUP.md](docs/PRODUCTION_SETUP.md) for the Vercel + Neon s
 ## Prerequisites
 - Node.js 20.19+ (developed and verified on Node 24)
 - npm 10+
-- A Neon project and pooled PostgreSQL connection string for the application database
+- A PostgreSQL connection string for local development (legacy/local Neon or local PostgreSQL; Production and Preview use Vercel Marketplace Prisma Postgres `prisma-postgres-byzantine-cable`)
 - Docker Desktop when running the isolated PostgreSQL integration tests locally
 
 ## Local Setup & Database Commands
@@ -81,13 +81,21 @@ See [docs/PRODUCTION_SETUP.md](docs/PRODUCTION_SETUP.md) for the Vercel + Neon s
 npm install                       # installs dependencies and runs `prisma generate`
 cp .env.example .env              # configure DATABASE_URL, AUTH_SECRET, OAuth/Cloudinary keys
 ```
-Key environment variables in `.env`:
-- `DATABASE_URL` — Neon pooled PostgreSQL connection string (`-pooler` hostname, `sslmode=require`) used by application runtime (`src/lib/db.ts`)
-- `DATABASE_URL_UNPOOLED` — Neon direct (unpooled, no `-pooler`) PostgreSQL connection string (`sslmode=require`) used by Prisma CLI migrations (`prisma.config.ts`)
+Key database environment variables:
+- **Production & Preview (Vercel Marketplace Prisma Postgres — `prisma-postgres-byzantine-cable`):**
+  - `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` — pooled PostgreSQL connection (`postgres://` or `postgresql://`) used by application runtime traffic (`src/lib/db.ts` via `src/lib/db-config.ts`)
+  - `SOCIALFUSION_PRODUCTION_DATABASE_URL` — direct (non-pooled) PostgreSQL connection used by Prisma CLI migrations (`prisma.config.ts`)
+  - `SOCIALFUSION_PRODUCTION_POSTGRES_URL` — direct TCP fallback alias for migrations
+  - `SOCIALFUSION_PRODUCTION_PRISMA_DATABASE_URL` — Accelerate (`prisma+postgres://`) URL, **unused** and rejected by `@prisma/adapter-pg` and direct CLI migrations
+  - Preview is **configured for isolated Preview databases** under the same variable names and **never** falls back to Production credentials. A live Preview runtime connection has not yet been independently tested.
+- **Local development (`.env`, legacy Neon / local PostgreSQL only — not Production):**
+  - `DATABASE_URL` — local/legacy Neon pooled PostgreSQL connection string (`sslmode=require`)
+  - `DATABASE_URL_POOLED` — optional pooled runtime connection string locally
+  - `DATABASE_URL_UNPOOLED` — local/legacy Neon direct (unpooled) PostgreSQL connection string (`sslmode=require`) used by Prisma CLI migrations locally
 - `AUTH_SECRET` — generate with `npx auth secret` (or `openssl rand -base64 32`)
 - `TOKEN_ENCRYPTION_KEY` — 32-byte base64 AES-256-GCM key for social OAuth credentials
 - `DEMO_MODE_ALLOWED` — defaults to `"true"` (historical schema compatibility; Demo account UI removed)
-- `TEST_DATABASE_URL` — optional local `socialfusion_test` URL for PostgreSQL integration tests; **never** point it at Neon application data
+- `TEST_DATABASE_URL` — optional local `socialfusion_test` URL for PostgreSQL integration tests; **never** point it at Production, Preview, or Neon application data
 
 Check and apply committed migrations:
 ```bash
@@ -111,10 +119,13 @@ npx prisma migrate status         # confirms "Database schema is up to date!"
 | `npm run db:deploy` | Apply committed migrations |
 | `npm run db:studio` | Open Prisma Studio |
 
-> Integration tests use a dedicated local `socialfusion_test` database guarded by `tests/helpers/test-db.ts` (refuses non-`localhost`/`127.0.0.1` hosts and non-`*_test` database names). Start Docker PostgreSQL before running integration tests; never point tests at Neon.
+> Integration tests use a dedicated local `socialfusion_test` database guarded by `tests/helpers/test-db.ts` (refuses non-`localhost`/`127.0.0.1` hosts and non-`*_test` database names). Start Docker PostgreSQL before running integration tests; never point tests at Production, Preview, or Neon application data.
 
-## Current Implementation Status (28 Dec 2026, local `main`)
-- **Database check:** Read-only `prisma migrate status` against the locally configured Neon target reported 8 migrations and an up-to-date schema. Vercel Production database identity and migration status are unverified.
+## Current Implementation Status (29 Dec 2026, local `main`)
+- **Database check:**
+  - **Production (`prisma-postgres-byzantine-cable`, 29 Dec 2026):** Vercel Marketplace Prisma Postgres is the Production database. A newly generated additional Prisma Console Direct URL successfully connected and applied all 8 existing migrations (migrated schema only; no application data was transferred from Neon), and a newly generated additional Prisma Console Pooled URL successfully connected via a PostgreSQL client. The Vercel integration-managed `SOCIALFUSION_PRODUCTION_DATABASE_URL` and `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` values have **not** yet been independently verified at runtime (the Vercel CLI could not pull five Production secrets).
+  - **Preview:** configured for isolated Preview databases under `SOCIALFUSION_PRODUCTION_*` and must never fall back to Production credentials. A live Preview runtime connection has not yet been independently tested.
+  - **Legacy/local dev (Neon):** Neon remains only as a legacy/local development configuration (separate read-only `prisma migrate status` check reported 8 migrations and an up-to-date schema).
 - **Implemented & migration-managed (8 committed migrations):**
   - `20261207000000_init`
   - `20261221000000_enforce_media_post_same_org`
@@ -132,10 +143,10 @@ npx prisma migrate status         # confirms "Database schema is up to date!"
   - **Platform Integration Foundation:** registry (`src/services/platforms/registry.ts`), `facebook.ts`, `instagram.ts`, and fail-closed `planned-adapter.ts` for `linkedin.ts`, `youtube.ts`, and `x.ts`.
   - **Stage F1 — Facebook Live Publishing:** `POST /api/posts/[id]/publish`, `src/services/publishing/facebook-publisher.ts`, `src/services/publishing/publish-service.ts`.
   - **Stage 5 — Publishing Engine Foundation & Hardening:** `PublishIdempotencyRecord` (safe outcome replay + `409` payload mismatch conflict), `PublishAttempt.dispatchedAt` + `leaseExpiresAt` + `requestIdempotencyKey` fencing, `recoverStalePublishClaims` (distinguishing pre-dispatch retryable vs post-dispatch `UNCERTAIN`), explicit `evaluateTargetPublishEligibility` across all 6 `PublishRetryClass` values, TX2 persistence failure protection (`PERSISTENCE_FAILED` fallback preserving `platformPostId`/`platformPostUrl`, aborting undispatched siblings, `500` `PublishPersistenceError`), `PUBLISHING` precedence in `computeParentPostStatus`, and non-JSON 2xx Meta response `UNCERTAIN` classification. Covered by `tests/publishing-hardening.test.ts` (mocked provider) and `tests/publishing.integration.test.ts` (local PostgreSQL `socialfusion_test`).
-  - **Release audit verification:** `npm test` passed with 37 test files and 221 tests. This run does not establish a live Meta publish or a Vercel Production database check.
+  - **Release audit verification:** Latest `npm test` verification (29 Dec 2026) passed with **37 test files and 237 tests** (superseding the earlier **28 Dec 2026** run of 37 test files and 221 tests). This run does not establish a live Meta publish or a live Vercel Production deployment.
   - **Stage 7 — Instagram Live Publishing (Single-Image Feed):** `src/services/publishing/instagram-publisher.ts`, updated `src/services/platforms/instagram.ts`, `src/services/integrations/instagram-oauth.ts`, and `/api/integrations/instagram/{start,callback}`. Reuses Stage 5/6 engine (atomic claims, idempotency replay/conflict, `onBeforeDispatch` fencing strictly before `media_publish`, `UNCERTAIN` guard, partial failure). **Zero schema changes.** Verified with unit, Sharp JPEG conversion, mocked-provider, and local `socialfusion_test` PostgreSQL integration tests.
 - **Not verified in this gate / Blocked:**
-  - **Vercel Production environment and deployment:** unverified; local Vercel CLI session requires sign-in.
+  - **Vercel Production environment and deployment:** All 8 schema migrations were applied to Production Prisma Postgres (`prisma-postgres-byzantine-cable`) on **29 Dec 2026** using a newly generated additional Prisma Console Direct URL (schema only; no Neon data transfer), and a newly generated additional Prisma Console Pooled URL connected via a PostgreSQL client. The Vercel integration-managed `SOCIALFUSION_PRODUCTION_DATABASE_URL` and `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` values have **not** yet been independently verified at runtime (the Vercel CLI could not pull five Production secrets). Live Production deployment from consolidated `main`, a live Preview runtime connection, Production branch/domain settings, and non-database Production environment variables remain unverified.
   - **Production legal readiness:** public routes exist locally as drafts with required operator/policy placeholders; they are not on the production domain.
   - **External live Instagram publish smoke test:** **BLOCKED** (`META_INSTAGRAM_APP_ID`, `META_INSTAGRAM_APP_SECRET`, and `META_INSTAGRAM_REDIRECT_URI` unset in local `.env`; no disposable Instagram Professional test account connected).
   - **Authenticated Browser QA (`/accounts`, `/posts`):** **BLOCKED** pending interactive sign-in in the browser pane (`/login` renders cleanly in desktop/mobile light/dark modes with 0 console or network errors).
