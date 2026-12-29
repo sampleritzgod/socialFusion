@@ -83,11 +83,13 @@ cp .env.example .env              # configure DATABASE_URL, AUTH_SECRET, OAuth/C
 ```
 Key database environment variables:
 - **Production & Preview (Vercel Marketplace Prisma Postgres — `prisma-postgres-byzantine-cable`):**
-  - `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` — pooled PostgreSQL connection (`postgres://` or `postgresql://`) used by application runtime traffic (`src/lib/db.ts` via `src/lib/db-config.ts`)
-  - `SOCIALFUSION_PRODUCTION_DATABASE_URL` — direct (non-pooled) PostgreSQL connection used by Prisma CLI migrations (`prisma.config.ts`)
+  - `DATABASE_URL_POOLED` *(optional Production override)* — when explicitly set in **Production**, takes precedence over `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` for runtime traffic (must be a pooled PostgreSQL URL; fails closed if invalid). **Ignored in Preview.**
+  - `DATABASE_URL_UNPOOLED` *(optional Production override)* — when explicitly set in **Production**, takes precedence over `SOCIALFUSION_PRODUCTION_DATABASE_URL` for Prisma CLI migrations (must be direct, non-pooled; fails closed if invalid). **Ignored in Preview.**
+  - `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED` — integration-managed pooled PostgreSQL connection (`postgres://` or `postgresql://`) used by runtime traffic (`src/lib/db.ts` via `src/lib/db-config.ts`) when `DATABASE_URL_POOLED` is absent in Production, and exclusively in Preview.
+  - `SOCIALFUSION_PRODUCTION_DATABASE_URL` — integration-managed direct (non-pooled) PostgreSQL connection used by Prisma CLI migrations (`prisma.config.ts`) when `DATABASE_URL_UNPOOLED` is absent in Production, and exclusively in Preview.
   - `SOCIALFUSION_PRODUCTION_POSTGRES_URL` — direct TCP fallback alias for migrations
   - `SOCIALFUSION_PRODUCTION_PRISMA_DATABASE_URL` — Accelerate (`prisma+postgres://`) URL, **unused** and rejected by `@prisma/adapter-pg` and direct CLI migrations
-  - Preview is **configured for isolated Preview databases** under the same variable names and **never** falls back to Production credentials. A live Preview runtime connection has not yet been independently tested.
+  - Preview is **configured for isolated Preview databases** under `SOCIALFUSION_PRODUCTION_*`, ignores `DATABASE_URL_POOLED` / `DATABASE_URL_UNPOOLED`, and **never** falls back to Production credentials. A live Preview runtime connection has not yet been independently tested.
 - **Local development (`.env`, legacy Neon / local PostgreSQL only — not Production):**
   - `DATABASE_URL` — local/legacy Neon pooled PostgreSQL connection string (`sslmode=require`)
   - `DATABASE_URL_POOLED` — optional pooled runtime connection string locally

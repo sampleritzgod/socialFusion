@@ -162,18 +162,101 @@ describe("selectRuntimeDatabaseUrl", () => {
 });
 
 describe("resolveRuntimeDatabaseUrl (Vercel Prisma Postgres + local fallback)", () => {
-  it("prefers SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED in Production, Preview, and local", () => {
-    for (const vercelEnv of ["production", "preview", undefined]) {
-      const resolved = resolveRuntimeDatabaseUrl({
-        VERCEL_ENV: vercelEnv,
-        [VERCEL_PRISMA_ENV_KEYS.pooled]: PRISMA_POOLED,
+  it("prefers explicit DATABASE_URL_POOLED override in Production and falls back when absent, while keeping Preview isolated", () => {
+    // Production prefers explicit DATABASE_URL_POOLED over integration-managed var.
+    expect(
+      resolveRuntimeDatabaseUrl({
+        VERCEL_ENV: "production",
+        DATABASE_URL_POOLED: `"${PRISMA_POOLED_SHORT}"`,
+        [VERCEL_PRISMA_ENV_KEYS.pooled]: NEON_POOLED,
         [VERCEL_PRISMA_ENV_KEYS.direct]: PRISMA_DIRECT,
         [VERCEL_PRISMA_ENV_KEYS.accelerate]: PRISMA_ACCELERATE,
         DATABASE_URL: NEON_DIRECT,
-        DATABASE_URL_POOLED: NEON_POOLED,
+      }),
+    ).toEqual({
+      url: PRISMA_POOLED_SHORT,
+      source: "DATABASE_URL_POOLED",
+      environment: "vercel-production",
+    });
+
+    // parseServerEnv exposes the Production override as RUNTIME_DATABASE_URL.
+    const parsedProdEnv = parseServerEnv({
+      AUTH_SECRET,
+      VERCEL_ENV: "production",
+      DATABASE_URL_POOLED: NEON_POOLED,
+      [VERCEL_PRISMA_ENV_KEYS.pooled]: PRISMA_POOLED,
+    });
+    expect(parsedProdEnv.RUNTIME_DATABASE_URL).toBe(NEON_POOLED);
+
+    // Production falls back to integration-managed pooled var when override is absent or blank.
+    for (const override of [undefined, "", "   "]) {
+      expect(
+        resolveRuntimeDatabaseUrl({
+          VERCEL_ENV: "production",
+          DATABASE_URL_POOLED: override,
+          [VERCEL_PRISMA_ENV_KEYS.pooled]: PRISMA_POOLED,
+        }),
+      ).toEqual({
+        url: PRISMA_POOLED,
+        source: VERCEL_PRISMA_ENV_KEYS.pooled,
+        environment: "vercel-production",
       });
-      expect(resolved.url).toBe(PRISMA_POOLED);
-      expect(resolved.source).toBe(VERCEL_PRISMA_ENV_KEYS.pooled);
+    }
+
+    // Preview strictly ignores DATABASE_URL_POOLED and uses only its isolated integration var.
+    expect(
+      resolveRuntimeDatabaseUrl({
+        VERCEL_ENV: "preview",
+        [VERCEL_PRISMA_ENV_KEYS.pooled]: PRISMA_POOLED,
+        DATABASE_URL_POOLED: NEON_POOLED,
+        DATABASE_URL: NEON_DIRECT,
+      }),
+    ).toEqual({
+      url: PRISMA_POOLED,
+      source: VERCEL_PRISMA_ENV_KEYS.pooled,
+      environment: "vercel-preview",
+    });
+
+    // Local keeps preferring SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED when present.
+    expect(
+      resolveRuntimeDatabaseUrl({
+        [VERCEL_PRISMA_ENV_KEYS.pooled]: PRISMA_POOLED,
+        [VERCEL_PRISMA_ENV_KEYS.direct]: PRISMA_DIRECT,
+        DATABASE_URL_POOLED: NEON_POOLED,
+        DATABASE_URL: NEON_DIRECT,
+      }),
+    ).toEqual({
+      url: PRISMA_POOLED,
+      source: VERCEL_PRISMA_ENV_KEYS.pooled,
+      environment: "local",
+    });
+  });
+
+  it("fails closed when an explicit Production DATABASE_URL_POOLED override is invalid (no silent fallback)", () => {
+    const invalidOverrides = [
+      PRISMA_DIRECT,
+      PRISMA_DIRECT_SHORT,
+      PRISMA_ACCELERATE,
+      `not-a-valid-url-${SECRET}`,
+    ];
+
+    for (const badUrl of invalidOverrides) {
+      let caught: unknown;
+      try {
+        resolveRuntimeDatabaseUrl({
+          VERCEL_ENV: "production",
+          DATABASE_URL_POOLED: badUrl,
+          [VERCEL_PRISMA_ENV_KEYS.pooled]: PRISMA_POOLED,
+        });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(DatabaseConfigError);
+      const message = (caught as Error).message;
+      expect(message).toContain("DATABASE_URL_POOLED");
+      expect(message).not.toContain(SECRET);
+      expect(message).not.toContain("db.prisma.io");
+      expect(message).not.toContain("accelerate.prisma-data.net");
     }
   });
 
@@ -312,29 +395,63 @@ describe("resolveRuntimeDatabaseUrl (Vercel Prisma Postgres + local fallback)", 
 });
 
 describe("resolveMigrationDatabaseUrl & resolvePrismaConfigDatasourceUrl", () => {
-  it("uses direct Vercel integration URL in Production and Preview and falls back to POSTGRES_URL alias", () => {
+  it("prefers explicit DATABASE_URL_UNPOOLED override in Production and falls back when absent, while keeping Preview isolated", () => {
+    // Production prefers explicit DATABASE_URL_UNPOOLED over integration-managed direct vars.
     expect(
       resolveMigrationDatabaseUrl({
         VERCEL_ENV: "production",
+        DATABASE_URL_UNPOOLED: `'${PRISMA_DIRECT_SHORT}'`,
         [VERCEL_PRISMA_ENV_KEYS.pooled]: PRISMA_POOLED,
-        [VERCEL_PRISMA_ENV_KEYS.direct]: PRISMA_DIRECT,
-        DATABASE_URL_UNPOOLED: NEON_DIRECT,
+        [VERCEL_PRISMA_ENV_KEYS.direct]: NEON_DIRECT,
+        [VERCEL_PRISMA_ENV_KEYS.postgresAlias]: LOCAL_DIRECT,
       }),
-    ).toMatchObject({
-      url: PRISMA_DIRECT,
-      source: VERCEL_PRISMA_ENV_KEYS.direct,
+    ).toEqual({
+      url: PRISMA_DIRECT_SHORT,
+      source: "DATABASE_URL_UNPOOLED",
       environment: "vercel-production",
     });
 
+    // Production falls back to SOCIALFUSION_PRODUCTION_DATABASE_URL when override is absent or blank.
+    for (const override of [undefined, "", "   "]) {
+      expect(
+        resolveMigrationDatabaseUrl({
+          VERCEL_ENV: "production",
+          DATABASE_URL_UNPOOLED: override,
+          [VERCEL_PRISMA_ENV_KEYS.direct]: PRISMA_DIRECT,
+          [VERCEL_PRISMA_ENV_KEYS.postgresAlias]: NEON_DIRECT,
+        }),
+      ).toEqual({
+        url: PRISMA_DIRECT,
+        source: VERCEL_PRISMA_ENV_KEYS.direct,
+        environment: "vercel-production",
+      });
+    }
+
+    // Production falls back to SOCIALFUSION_PRODUCTION_POSTGRES_URL alias when both override and primary are absent.
     expect(
       resolveMigrationDatabaseUrl({
         VERCEL_ENV: "production",
-        [VERCEL_PRISMA_ENV_KEYS.direct]: `'${PRISMA_DIRECT_SHORT}'`,
+        [VERCEL_PRISMA_ENV_KEYS.postgresAlias]: PRISMA_DIRECT_SHORT,
       }),
-    ).toMatchObject({
+    ).toEqual({
       url: PRISMA_DIRECT_SHORT,
-      source: VERCEL_PRISMA_ENV_KEYS.direct,
+      source: VERCEL_PRISMA_ENV_KEYS.postgresAlias,
       environment: "vercel-production",
+    });
+
+    // Preview strictly ignores DATABASE_URL_UNPOOLED and uses only its isolated integration var.
+    expect(
+      resolveMigrationDatabaseUrl({
+        VERCEL_ENV: "preview",
+        [VERCEL_PRISMA_ENV_KEYS.pooled]: PRISMA_POOLED,
+        [VERCEL_PRISMA_ENV_KEYS.direct]: PRISMA_DIRECT,
+        DATABASE_URL_UNPOOLED: NEON_DIRECT,
+        DATABASE_URL: LOCAL_DIRECT,
+      }),
+    ).toEqual({
+      url: PRISMA_DIRECT,
+      source: VERCEL_PRISMA_ENV_KEYS.direct,
+      environment: "vercel-preview",
     });
 
     expect(
@@ -342,12 +459,44 @@ describe("resolveMigrationDatabaseUrl & resolvePrismaConfigDatasourceUrl", () =>
         VERCEL_ENV: "preview",
         [VERCEL_PRISMA_ENV_KEYS.pooled]: PRISMA_POOLED,
         [VERCEL_PRISMA_ENV_KEYS.postgresAlias]: PRISMA_DIRECT,
+        DATABASE_URL_UNPOOLED: NEON_DIRECT,
       }),
-    ).toMatchObject({
+    ).toEqual({
       url: PRISMA_DIRECT,
       source: VERCEL_PRISMA_ENV_KEYS.postgresAlias,
       environment: "vercel-preview",
     });
+  });
+
+  it("fails closed when an explicit Production DATABASE_URL_UNPOOLED override is pooled, Accelerate, or malformed", () => {
+    const invalidOverrides = [
+      PRISMA_POOLED,
+      PRISMA_POOLED_SHORT,
+      `postgres://user:${SECRET}@db.example.com:6543/postgres`,
+      `postgres://user:${SECRET}@db.example.com:5432/postgres?pgbouncer=true`,
+      `postgres://user:${SECRET}@db.example.com:5432/postgres?pool_mode=transaction`,
+      PRISMA_ACCELERATE,
+      `not-a-valid-url-${SECRET}`,
+    ];
+
+    for (const badUrl of invalidOverrides) {
+      let caught: unknown;
+      try {
+        resolveMigrationDatabaseUrl({
+          VERCEL_ENV: "production",
+          DATABASE_URL_UNPOOLED: badUrl,
+          [VERCEL_PRISMA_ENV_KEYS.direct]: PRISMA_DIRECT,
+        });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(DatabaseConfigError);
+      const message = (caught as Error).message;
+      expect(message).toContain("DATABASE_URL_UNPOOLED");
+      expect(message).not.toContain(SECRET);
+      expect(message).not.toContain("db.prisma.io");
+      expect(message).not.toContain("accelerate.prisma-data.net");
+    }
   });
 
   it("prefers explicit SOCIALFUSION_PRODUCTION_DATABASE_URL over local DATABASE_URL_UNPOOLED, and falls back to DATABASE_URL_UNPOOLED", () => {

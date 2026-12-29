@@ -213,10 +213,12 @@ function assertDirectMigrationUrl(rawUrl: string, varName: string): string {
  * Isolation rules:
  * - Vercel Preview: ONLY accepts a pooled `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED`.
  *   Never falls back to unprefixed/Production variables or direct connections.
- * - Vercel Production: prefers a pooled `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED`.
- *   If any `SOCIALFUSION_PRODUCTION_*` integration var exists, fails closed
- *   without falling back to direct/Accelerate URLs. Otherwise accepts a pooled
- *   `DATABASE_URL_POOLED` only.
+ * - Vercel Production: prefers an explicitly configured pooled
+ *   `DATABASE_URL_POOLED` override, validated as pooled (never silently falls
+ *   back if invalid). Only when `DATABASE_URL_POOLED` is absent does it fall
+ *   back to the integration-managed `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED`.
+ *   If any `SOCIALFUSION_PRODUCTION_*` integration var exists without a pooled
+ *   URL, fails closed without falling back to direct/Accelerate URLs.
  * - Local dev: prefers a pooled `SOCIALFUSION_PRODUCTION_DATABASE_URL_POOLED`.
  *   Never falls back to direct `SOCIALFUSION_PRODUCTION_DATABASE_URL` or
  *   Accelerate URLs. When standard local variables are used, accepts pooled
@@ -240,6 +242,15 @@ export function resolveRuntimeDatabaseUrl(env: EnvRecord = process.env): Resolve
   }
 
   if (environment === "vercel-production") {
+    const standardPooled = nonEmpty(env[STANDARD_DB_ENV_KEYS.pooled]);
+    if (standardPooled) {
+      return {
+        url: assertPooledRuntimeUrl(standardPooled, STANDARD_DB_ENV_KEYS.pooled),
+        source: STANDARD_DB_ENV_KEYS.pooled,
+        environment,
+      };
+    }
+
     const vercelPooled = nonEmpty(env[VERCEL_PRISMA_ENV_KEYS.pooled]);
     if (vercelPooled) {
       return {
@@ -251,21 +262,12 @@ export function resolveRuntimeDatabaseUrl(env: EnvRecord = process.env): Resolve
 
     if (hasAnyVercelIntegrationVar(env)) {
       throw new DatabaseConfigError(
-        `Production runtime requires ${VERCEL_PRISMA_ENV_KEYS.pooled} when Vercel Prisma Postgres integration variables are present. Refusing to fall back to a direct or Accelerate connection.`,
+        `Production runtime requires ${STANDARD_DB_ENV_KEYS.pooled} or ${VERCEL_PRISMA_ENV_KEYS.pooled} when Vercel Prisma Postgres integration variables are present. Refusing to fall back to a direct or Accelerate connection.`,
       );
     }
 
-    const standardPooled = nonEmpty(env[STANDARD_DB_ENV_KEYS.pooled]);
-    if (standardPooled) {
-      return {
-        url: assertPooledRuntimeUrl(standardPooled, STANDARD_DB_ENV_KEYS.pooled),
-        source: STANDARD_DB_ENV_KEYS.pooled,
-        environment,
-      };
-    }
-
     throw new DatabaseConfigError(
-      `Production runtime requires a pooled PostgreSQL connection (${VERCEL_PRISMA_ENV_KEYS.pooled} or ${STANDARD_DB_ENV_KEYS.pooled}).`,
+      `Production runtime requires a pooled PostgreSQL connection (${STANDARD_DB_ENV_KEYS.pooled} or ${VERCEL_PRISMA_ENV_KEYS.pooled}).`,
     );
   }
 
@@ -325,9 +327,12 @@ export function resolveRuntimeDatabaseUrl(env: EnvRecord = process.env): Resolve
  * - Vercel Preview: ONLY accepts `SOCIALFUSION_PRODUCTION_DATABASE_URL` or
  *   `SOCIALFUSION_PRODUCTION_POSTGRES_URL` (must be non-pooled). Never falls
  *   back to unprefixed/Production variables.
- * - Vercel Production: prefers `SOCIALFUSION_PRODUCTION_DATABASE_URL`, then
- *   `SOCIALFUSION_PRODUCTION_POSTGRES_URL`. If no integration vars exist, checks
- *   `DATABASE_URL_UNPOOLED` then `DATABASE_URL` (must be non-pooled).
+ * - Vercel Production: prefers an explicitly configured direct
+ *   `DATABASE_URL_UNPOOLED` override, validated as non-pooled (never silently
+ *   falls back if invalid). Only when `DATABASE_URL_UNPOOLED` is absent does it
+ *   fall back to `SOCIALFUSION_PRODUCTION_DATABASE_URL`, then
+ *   `SOCIALFUSION_PRODUCTION_POSTGRES_URL`. If no integration vars exist,
+ *   accepts direct `DATABASE_URL` (must be non-pooled).
  * - Local dev: prefers `SOCIALFUSION_PRODUCTION_DATABASE_URL`, then
  *   `SOCIALFUSION_PRODUCTION_POSTGRES_URL` (so an explicit Vercel CLI override
  *   is not shadowed by local `.env`), then `DATABASE_URL_UNPOOLED`, then
@@ -359,6 +364,15 @@ export function resolveMigrationDatabaseUrl(env: EnvRecord = process.env): Resol
   }
 
   if (environment === "vercel-production") {
+    const unpooled = nonEmpty(env[STANDARD_DB_ENV_KEYS.unpooled]);
+    if (unpooled) {
+      return {
+        url: assertDirectMigrationUrl(unpooled, STANDARD_DB_ENV_KEYS.unpooled),
+        source: STANDARD_DB_ENV_KEYS.unpooled,
+        environment,
+      };
+    }
+
     const vercelDirect = nonEmpty(env[VERCEL_PRISMA_ENV_KEYS.direct]);
     if (vercelDirect) {
       return {
@@ -378,18 +392,10 @@ export function resolveMigrationDatabaseUrl(env: EnvRecord = process.env): Resol
 
     if (hasAnyVercelIntegrationVar(env)) {
       throw new DatabaseConfigError(
-        `Production migrations require a direct connection (${VERCEL_PRISMA_ENV_KEYS.direct} or ${VERCEL_PRISMA_ENV_KEYS.postgresAlias}) when Vercel Prisma Postgres integration variables are present. Refusing to run migrations over a pooled or Accelerate URL.`,
+        `Production migrations require a direct connection (${STANDARD_DB_ENV_KEYS.unpooled}, ${VERCEL_PRISMA_ENV_KEYS.direct}, or ${VERCEL_PRISMA_ENV_KEYS.postgresAlias}) when Vercel Prisma Postgres integration variables are present. Refusing to run migrations over a pooled or Accelerate URL.`,
       );
     }
 
-    const unpooled = nonEmpty(env[STANDARD_DB_ENV_KEYS.unpooled]);
-    if (unpooled) {
-      return {
-        url: assertDirectMigrationUrl(unpooled, STANDARD_DB_ENV_KEYS.unpooled),
-        source: STANDARD_DB_ENV_KEYS.unpooled,
-        environment,
-      };
-    }
     const standardUrl = nonEmpty(env[STANDARD_DB_ENV_KEYS.url]);
     if (standardUrl) {
       return {
@@ -400,7 +406,7 @@ export function resolveMigrationDatabaseUrl(env: EnvRecord = process.env): Resol
     }
 
     throw new DatabaseConfigError(
-      `Production migrations require a direct PostgreSQL URL (${VERCEL_PRISMA_ENV_KEYS.direct} or ${STANDARD_DB_ENV_KEYS.unpooled}).`,
+      `Production migrations require a direct PostgreSQL URL (${STANDARD_DB_ENV_KEYS.unpooled} or ${VERCEL_PRISMA_ENV_KEYS.direct}).`,
     );
   }
 
