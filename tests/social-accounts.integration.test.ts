@@ -160,9 +160,9 @@ describe("live social account service PostgreSQL integration (socialfusion_test)
       handle: "acme.ig",
       avatarUrl: null,
       accountType: "BUSINESS",
-      scopes: ["instagram_business_basic"],
-      accessToken: "IGQ_initial_token",
-      tokenExpiresAt: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000),
+      scopes: ["instagram_basic"],
+      accessToken: "SUAT_initial_token",
+      tokenExpiresAt: null,
     });
 
     await expect(
@@ -173,8 +173,8 @@ describe("live social account service PostgreSQL integration (socialfusion_test)
         handle: "acme.ig",
         avatarUrl: null,
         accountType: "BUSINESS",
-        scopes: ["instagram_business_basic"],
-        accessToken: "IGQ_dup_token",
+        scopes: ["instagram_basic"],
+        accessToken: "SUAT_dup_token",
         tokenExpiresAt: null,
       }),
     ).rejects.toBeInstanceOf(DuplicateSocialAccountError);
@@ -242,9 +242,9 @@ describe("live social account service PostgreSQL integration (socialfusion_test)
         handle: "acme.ig",
         avatarUrl: null,
         accountType: "BUSINESS",
-        scopes: ["instagram_business_basic"],
-        accessToken: "IGQ_fresh_token",
-        tokenExpiresAt: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000),
+        scopes: ["instagram_basic"],
+        accessToken: "SUAT_fresh_token",
+        tokenExpiresAt: null,
       },
       { intent: "reconnect" },
     );

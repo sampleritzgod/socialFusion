@@ -1,22 +1,24 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { encryptToken } from "@/lib/crypto/token-encryption";
 import { requireOrganizationAccess, requireUser } from "@/lib/dal";
 import { getDb } from "@/lib/db";
 import {
-  exchangeInstagramCodeForLongLivedToken,
+  exchangeInstagramCodeForSystemUserToken,
+  extractGranularInstagramTargetIds,
+  fetchAssignedInstagramAccounts,
+  inspectInstagramAccessToken,
   INSTAGRAM_PUBLISH_REQUIRED_SCOPE,
+  resolveAccountScopes,
   UnsupportedInstagramAccountTypeError,
-  verifyInstagramProfessionalProfile,
 } from "@/services/integrations/instagram-oauth";
 import {
   constantTimeEqual,
   consumeOAuthState,
+  createOAuthState,
+  IG_SELECT_COOKIE,
   OAUTH_NONCE_COOKIE,
   OAuthStateError,
 } from "@/services/integrations/oauth-state";
-import {
-  DuplicateSocialAccountError,
-  persistVerifiedLiveSocialAccount,
-} from "@/services/social-accounts/social-account-service";
 
 function clearNonce(response: NextResponse) {
   response.cookies.delete({
@@ -59,62 +61,88 @@ export async function GET(request: NextRequest) {
     return clearNonce(NextResponse.redirect(new URL(`/accounts?error=${codeKey}`, origin)));
   }
 
-  let verifiedAccess;
   try {
-    verifiedAccess = await requireOrganizationAccess(stateRecord.organizationId, "account:manage");
+    await requireOrganizationAccess(stateRecord.organizationId, "account:manage");
   } catch {
     return clearNonce(NextResponse.redirect(new URL("/accounts?error=forbidden", origin)));
   }
 
   try {
-    const { accessToken, expiresAt, grantedScopes } =
-      await exchangeInstagramCodeForLongLivedToken(code);
+    const { accessToken, expiresAt: exchangeExpiresAt } =
+      await exchangeInstagramCodeForSystemUserToken(code);
+
+    const inspection = await inspectInstagramAccessToken(accessToken);
+    const effectiveExpiresAt = inspection.expiresAt ?? exchangeExpiresAt;
 
     // Do not overwrite or disconnect an existing account when the user declined publish scope.
     if (
       stateRecord.intent === "publish_upgrade" &&
-      !grantedScopes.includes(INSTAGRAM_PUBLISH_REQUIRED_SCOPE)
+      !inspection.grantedScopes.includes(INSTAGRAM_PUBLISH_REQUIRED_SCOPE)
     ) {
       return clearNonce(
         NextResponse.redirect(new URL("/accounts?error=instagram_publish_scope_denied", origin)),
       );
     }
 
-    const profile = await verifyInstagramProfessionalProfile(accessToken);
+    const fallbackTargetIds = extractGranularInstagramTargetIds(inspection);
 
-    await persistVerifiedLiveSocialAccount(
-      db,
-      {
-        userId: user.id,
-        organizationId: stateRecord.organizationId,
-        role: verifiedAccess.role,
-      },
-      {
-        platform: "INSTAGRAM",
-        platformAccountId: profile.platformAccountId,
-        displayName: profile.displayName,
-        handle: profile.username,
-        avatarUrl: profile.avatarUrl,
-        accountType: profile.accountType,
-        scopes: grantedScopes,
+    const accounts = await fetchAssignedInstagramAccounts(accessToken, {
+      fallbackTargetIds,
+    });
+
+    if (accounts.length === 0) {
+      return clearNonce(
+        NextResponse.redirect(new URL("/accounts?error=no_instagram_accounts", origin)),
+      );
+    }
+
+    const accountScopesById: Record<string, string[]> = {};
+    for (const account of accounts) {
+      accountScopesById[account.platformAccountId] = resolveAccountScopes(
+        inspection,
+        account.platformAccountId,
+      );
+    }
+
+    // Store discovered Instagram accounts + SUAT encrypted server-side until user selects one.
+    const aad = `${stateRecord.organizationId}:${user.id}:ig_select`;
+    const encryptedSelection = encryptToken(
+      JSON.stringify({
+        scopes: inspection.grantedScopes,
+        accountScopesById,
+        intent: stateRecord.intent,
         accessToken,
-        tokenExpiresAt: expiresAt,
-      },
-      { intent: stateRecord.intent === "connect" ? "connect" : "reconnect" },
+        tokenExpiresAtIso: effectiveExpiresAt ? effectiveExpiresAt.toISOString() : null,
+        accounts,
+      }),
+      aad,
     );
 
-    const successFlag =
-      stateRecord.intent === "publish_upgrade" ? "instagram_publish" : "instagram";
-    return clearNonce(NextResponse.redirect(new URL(`/accounts?connected=${successFlag}`, origin)));
+    const { stateToken: selectionToken } = await createOAuthState(db, {
+      provider: "INSTAGRAM",
+      organizationId: stateRecord.organizationId,
+      userId: user.id,
+      intent: "ig_select",
+      returnTo: "/accounts",
+      pendingPayloadEnc: encryptedSelection.ciphertext,
+      ttlMinutes: 10,
+    });
+
+    const response = clearNonce(
+      NextResponse.redirect(new URL("/accounts?ig_select=1", origin)),
+    );
+    response.cookies.set(IG_SELECT_COOKIE, selectionToken, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: 60 * 10,
+    });
+    return response;
   } catch (err) {
     if (err instanceof UnsupportedInstagramAccountTypeError) {
       return clearNonce(
         NextResponse.redirect(new URL("/accounts?error=instagram_personal_unsupported", origin)),
-      );
-    }
-    if (err instanceof DuplicateSocialAccountError) {
-      return clearNonce(
-        NextResponse.redirect(new URL("/accounts?error=duplicate_account", origin)),
       );
     }
     console.error("Instagram OAuth callback failed", {

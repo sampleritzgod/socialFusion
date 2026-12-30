@@ -32,6 +32,7 @@ const ENV_KEYS = [
   "META_FACEBOOK_REDIRECT_URI",
   "META_INSTAGRAM_APP_ID",
   "META_INSTAGRAM_APP_SECRET",
+  "META_INSTAGRAM_CONFIG_ID",
   "META_INSTAGRAM_REDIRECT_URI",
   "TOKEN_ENCRYPTION_KEY",
   "META_GRAPH_API_VERSION",
@@ -154,12 +155,13 @@ describe("Platform-agnostic integration registry & capability metadata", () => {
     // Without Instagram OAuth env vars configured, Instagram fails closed as unavailable.
     delete process.env.META_INSTAGRAM_APP_ID;
     delete process.env.META_INSTAGRAM_APP_SECRET;
+    delete process.env.META_INSTAGRAM_CONFIG_ID;
     delete process.env.META_INSTAGRAM_REDIRECT_URI;
     expect(
       instagram.evaluatePublishAuth({
         status: "ACTIVE",
         lastVerifiedAt: now,
-        scopes: ["instagram_business_basic", "instagram_business_content_publish"],
+        scopes: ["instagram_basic", "instagram_content_publish"],
         pageTasks: [],
         accountType: "BUSINESS",
       }),
@@ -170,18 +172,35 @@ describe("Platform-agnostic integration registry & capability metadata", () => {
       upgradePath: null,
     });
 
-    // Once Instagram OAuth + encryption key are configured, capability depends on accountType, expiry, and granted scope.
+    // Missing META_INSTAGRAM_CONFIG_ID also fails closed as unavailable.
     process.env.TOKEN_ENCRYPTION_KEY = VALID_KEY;
     process.env.META_INSTAGRAM_APP_ID = "ig-123";
     process.env.META_INSTAGRAM_APP_SECRET = "ig-secret";
     process.env.META_INSTAGRAM_REDIRECT_URI =
       "http://localhost:3000/api/integrations/instagram/callback";
+    expect(
+      instagram.evaluatePublishAuth({
+        status: "ACTIVE",
+        lastVerifiedAt: now,
+        scopes: ["instagram_basic", "instagram_content_publish"],
+        pageTasks: [],
+        accountType: "BUSINESS",
+      }),
+    ).toMatchObject({
+      ready: false,
+      state: "planned_unavailable",
+      canUpgrade: false,
+      upgradePath: null,
+    });
+
+    // Once Instagram OAuth + config_id + encryption key are configured, capability depends on accountType, expiry, and granted scope.
+    process.env.META_INSTAGRAM_CONFIG_ID = "1514132037523802";
 
     expect(
       instagram.evaluatePublishAuth({
         status: "ACTIVE",
         lastVerifiedAt: now,
-        scopes: ["instagram_business_basic"],
+        scopes: ["instagram_basic"],
         pageTasks: [],
         accountType: "BUSINESS",
       }),
@@ -197,7 +216,7 @@ describe("Platform-agnostic integration registry & capability metadata", () => {
       instagram.evaluatePublishAuth({
         status: "ACTIVE",
         lastVerifiedAt: now,
-        scopes: ["instagram_business_basic", "instagram_business_content_publish"],
+        scopes: ["instagram_basic", "instagram_content_publish"],
         pageTasks: [],
         accountType: "PERSONAL",
       }),
@@ -212,7 +231,7 @@ describe("Platform-agnostic integration registry & capability metadata", () => {
       instagram.evaluatePublishAuth({
         status: "ACTIVE",
         lastVerifiedAt: now,
-        scopes: ["instagram_business_basic", "instagram_business_content_publish"],
+        scopes: ["instagram_basic", "instagram_content_publish"],
         pageTasks: [],
         accountType: "BUSINESS",
         tokenExpiresAt: new Date(Date.now() - 1000),
@@ -224,11 +243,28 @@ describe("Platform-agnostic integration registry & capability metadata", () => {
       canUpgrade: false,
     });
 
+    // Never-expiring SUAT (`tokenExpiresAt: null`) is ready to publish.
     expect(
       instagram.evaluatePublishAuth({
         status: "ACTIVE",
         lastVerifiedAt: now,
-        scopes: ["instagram_business_basic", "instagram_business_content_publish"],
+        scopes: ["instagram_basic", "instagram_content_publish"],
+        pageTasks: [],
+        accountType: "BUSINESS",
+        tokenExpiresAt: null,
+      }),
+    ).toMatchObject({
+      ready: true,
+      state: "ready_for_publishing",
+      label: "Ready to publish",
+      canUpgrade: false,
+    });
+
+    expect(
+      instagram.evaluatePublishAuth({
+        status: "ACTIVE",
+        lastVerifiedAt: now,
+        scopes: ["instagram_basic", "instagram_content_publish"],
         pageTasks: [],
         accountType: "BUSINESS",
         tokenExpiresAt: new Date(Date.now() + 60_000),

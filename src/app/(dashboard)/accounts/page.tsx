@@ -7,7 +7,12 @@ export const metadata = { title: "Channels" };
 export default function AccountsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; connected?: string; fb_select?: string }>;
+  searchParams: Promise<{
+    error?: string;
+    connected?: string;
+    fb_select?: string;
+    ig_select?: string;
+  }>;
 }) {
   return (
     <Suspense fallback={<AccountsLoading />}>

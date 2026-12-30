@@ -52,6 +52,7 @@ import {
 import { proxy } from "@/proxy";
 import {
   confirmFacebookPageSchema,
+  confirmInstagramAccountSchema,
   disconnectSocialAccountSchema,
   verifySocialAccountSchema,
 } from "@/schemas/social-account";
@@ -72,9 +73,11 @@ beforeEach(() => {
 });
 
 describe("social account integration schemas", () => {
-  it("validates numeric Facebook Page IDs and safe account IDs", () => {
+  it("validates numeric Facebook Page IDs, numeric Instagram account IDs, and safe account IDs", () => {
     expect(confirmFacebookPageSchema.safeParse({ pageId: "100200300400" }).success).toBe(true);
     expect(confirmFacebookPageSchema.safeParse({ pageId: "not-numeric!" }).success).toBe(false);
+    expect(confirmInstagramAccountSchema.safeParse({ accountId: "17841400001" }).success).toBe(true);
+    expect(confirmInstagramAccountSchema.safeParse({ accountId: "ig-bad!" }).success).toBe(false);
     expect(verifySocialAccountSchema.safeParse({ accountId: "acc_123" }).success).toBe(true);
     expect(disconnectSocialAccountSchema.safeParse({ accountId: "../org_b" }).success).toBe(false);
   });

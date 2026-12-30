@@ -3,11 +3,9 @@ import { randomBytes } from "node:crypto";
 import { getCloudinaryConfig, isInstagramIntegrationConfigured } from "@/config/env";
 import { getPlatformCapabilities } from "@/config/platforms";
 import { validatePostForTargets } from "@/lib/platform-validation";
-import { MetaTokenInvalidError } from "@/services/integrations/facebook-oauth";
 import {
   hasInstagramPublishCapability,
-  refreshInstagramLongLivedToken,
-  verifyInstagramProfessionalProfile,
+  verifyInstagramAccountAccess,
 } from "@/services/integrations/instagram-oauth";
 import { adaptImageBuffer } from "@/services/media/image-processor";
 import { CloudinaryMediaStorageProvider } from "@/services/media/storage";
@@ -28,8 +26,6 @@ import {
 } from "./types";
 
 const capabilities = getPlatformCapabilities("INSTAGRAM");
-const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
-const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 function createDefaultCloudinaryDerivativeUploader(
   fetchImpl: typeof fetch,
@@ -70,39 +66,15 @@ export const instagramPlatformIntegration: PlatformIntegration = {
     publishUpgradePath: capabilities.publishUpgradePath,
   },
   async verifyAccount(input, overrides) {
-    const verifyFn = overrides?.verifyInstagramProfile ?? verifyInstagramProfessionalProfile;
-    const refreshFn = overrides?.refreshInstagramToken ?? refreshInstagramLongLivedToken;
-    let accessToken = input.accessToken;
-    let refreshedToken: { accessToken: string; expiresAt: Date | null } | undefined;
-
-    // Refresh Instagram long-lived token if within 14 days of expiry and >= 24h old.
-    if (
-      input.tokenExpiresAt &&
-      input.tokenExpiresAt.getTime() - Date.now() < FOURTEEN_DAYS_MS &&
-      Date.now() - input.createdAt.getTime() >= ONE_DAY_MS
-    ) {
-      try {
-        const refreshed = await refreshFn(accessToken);
-        accessToken = refreshed.accessToken;
-        refreshedToken = {
-          accessToken: refreshed.accessToken,
-          expiresAt: refreshed.expiresAt,
-        };
-      } catch (refreshErr) {
-        if (refreshErr instanceof MetaTokenInvalidError) {
-          throw refreshErr;
-        }
-        // Non-fatal refresh failure; still proceed with verification call below.
-      }
-    }
-
-    const verified = await verifyFn(accessToken);
+    const verifyFn = overrides?.verifyInstagramAccount ?? verifyInstagramAccountAccess;
+    // System User Access Tokens configured with `Never` expiration do not use
+    // Instagram Login's 60-day `ig_refresh_token` endpoint.
+    const verified = await verifyFn(input.platformAccountId, input.accessToken);
     return {
       displayName: verified.displayName,
       handle: verified.username,
       avatarUrl: verified.avatarUrl,
       accountType: verified.accountType,
-      refreshedToken,
     };
   },
   validateContent(input) {
@@ -175,7 +147,7 @@ export const instagramPlatformIntegration: PlatformIntegration = {
         state: "connected_not_authorized_for_publishing",
         label: "Publishing permission missing",
         reason:
-          "Missing Instagram publishing permission (instagram_business_content_publish). Enable publishing in Channels.",
+          "Missing Instagram publishing permission (instagram_content_publish). Enable publishing in Channels.",
         canUpgrade: true,
         upgradePath: capabilities.publishUpgradePath,
       };

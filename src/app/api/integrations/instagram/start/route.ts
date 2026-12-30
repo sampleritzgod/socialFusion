@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
 
   const authorizeUrl = buildInstagramAuthorizeUrl({
     state: stateToken,
-    includePublishScope: true,
+    rerequest: intent !== "connect",
   });
   const response = NextResponse.redirect(authorizeUrl);
   response.cookies.set(`${OAUTH_NONCE_COOKIE}_ig`, stateToken, {

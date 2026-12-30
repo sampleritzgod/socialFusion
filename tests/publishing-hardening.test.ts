@@ -34,6 +34,7 @@ const savedKey = process.env.TOKEN_ENCRYPTION_KEY;
 const savedVersion = process.env.META_GRAPH_API_VERSION;
 const savedIgAppId = process.env.META_INSTAGRAM_APP_ID;
 const savedIgSecret = process.env.META_INSTAGRAM_APP_SECRET;
+const savedIgConfigId = process.env.META_INSTAGRAM_CONFIG_ID;
 const savedIgRedirect = process.env.META_INSTAGRAM_REDIRECT_URI;
 
 type MemUser = { id: string; name: string | null; email: string };
@@ -630,6 +631,8 @@ afterEach(() => {
   else process.env.META_INSTAGRAM_APP_ID = savedIgAppId;
   if (savedIgSecret === undefined) delete process.env.META_INSTAGRAM_APP_SECRET;
   else process.env.META_INSTAGRAM_APP_SECRET = savedIgSecret;
+  if (savedIgConfigId === undefined) delete process.env.META_INSTAGRAM_CONFIG_ID;
+  else process.env.META_INSTAGRAM_CONFIG_ID = savedIgConfigId;
   if (savedIgRedirect === undefined) delete process.env.META_INSTAGRAM_REDIRECT_URI;
   else process.env.META_INSTAGRAM_REDIRECT_URI = savedIgRedirect;
   vi.restoreAllMocks();
@@ -1312,6 +1315,7 @@ describe("Stage 5 publishing engine hardening (all 13 scenarios)", () => {
   it("reuses Stage 5 hardening for Instagram single-image publishing and mixed FB+IG partial failures", async () => {
     process.env.META_INSTAGRAM_APP_ID = "ig-app-1";
     process.env.META_INSTAGRAM_APP_SECRET = "ig-secret-1";
+    process.env.META_INSTAGRAM_CONFIG_ID = "1514132037523802";
     process.env.META_INSTAGRAM_REDIRECT_URI =
       "http://localhost:3000/api/integrations/instagram/callback";
 
@@ -1327,12 +1331,12 @@ describe("Stage 5 publishing engine hardening (all 13 scenarios)", () => {
       handle: "igstudio",
       status: "ACTIVE",
       accountType: "BUSINESS",
-      scopes: ["instagram_business_basic", "instagram_business_content_publish"],
+      scopes: ["instagram_basic", "instagram_content_publish"],
       pageTasks: [],
       accessTokenEnc: encIg.ciphertext,
       refreshTokenEnc: null,
       encryptionKeyVersion: encIg.keyVersion,
-      tokenExpiresAt: new Date(base.now.getTime() + 30 * 24 * 60 * 60 * 1000),
+      tokenExpiresAt: null,
       lastVerifiedAt: base.now,
       lastError: null,
     });
@@ -1364,10 +1368,10 @@ describe("Stage 5 publishing engine hardening (all 13 scenarios)", () => {
     const mixedFetch = vi.fn<typeof fetch>().mockImplementation(async (url) => {
       const s = String(url);
       // Facebook succeeds.
-      if (s.includes("graph.facebook.com") && s.endsWith("/photos")) {
+      if (s.includes("/111/photos")) {
         return new Response(JSON.stringify({ id: "p_1", post_id: "111_igmix" }), { status: 200 });
       }
-      if (s.includes("graph.facebook.com")) {
+      if (s.includes("/111_igmix")) {
         return new Response(
           JSON.stringify({ permalink_url: "https://www.facebook.com/111/posts/igmix/" }),
           { status: 200 },
@@ -1429,7 +1433,10 @@ describe("Stage 5 publishing engine hardening (all 13 scenarios)", () => {
       platformPostId: "179_ok",
       platformPostUrl: "https://www.instagram.com/p/IGRETRY/",
     });
-    expect(igRetryFetch.mock.calls.some(([u]) => String(u).includes("graph.facebook.com"))).toBe(false);
+    expect(igRetryFetch.mock.calls.some(([u]) => String(u).includes("/111/"))).toBe(false);
+    expect(igRetryFetch.mock.calls.every(([u]) => String(u).includes("graph.facebook.com"))).toBe(
+      true,
+    );
     expect(JSON.stringify(retried)).not.toContain("IGAA_secret_token");
   });
 });

@@ -9,6 +9,7 @@ import { can } from "@/lib/permissions";
 import { TenantForbiddenError, TenantNotFoundError } from "@/lib/tenant";
 import {
   confirmFacebookPageSchema,
+  confirmInstagramAccountSchema,
   disconnectSocialAccountSchema,
   verifySocialAccountSchema,
 } from "@/schemas/social-account";
@@ -20,8 +21,15 @@ import {
   type DiscoveredFacebookPage,
 } from "@/services/integrations/facebook-oauth";
 import {
+  INSTAGRAM_PUBLISH_REQUIRED_SCOPE,
+  UnsupportedInstagramAccountTypeError,
+  verifyInstagramAccountAccess,
+  type DiscoveredInstagramAccount,
+} from "@/services/integrations/instagram-oauth";
+import {
   consumeOAuthState,
   FB_SELECT_COOKIE,
+  IG_SELECT_COOKIE,
   OAuthStateError,
 } from "@/services/integrations/oauth-state";
 import { decryptToken } from "@/lib/crypto/token-encryption";
@@ -196,6 +204,157 @@ export async function confirmFacebookPageAction(
 
 export async function cancelFacebookPageSelectionAction() {
   (await cookies()).delete(FB_SELECT_COOKIE);
+  redirect("/accounts");
+}
+
+type PendingInstagramPayload = {
+  scopes: string[];
+  accountScopesById?: Record<string, string[]>;
+  intent: "connect" | "reconnect" | "publish_upgrade";
+  accessToken: string;
+  tokenExpiresAtIso: string | null;
+  accounts: DiscoveredInstagramAccount[];
+};
+
+export async function confirmInstagramAccountAction(
+  _prev: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  let ctx;
+  try {
+    ctx = await resolveManageContext();
+  } catch (error) {
+    if (error instanceof TenantNotFoundError) {
+      return { message: "Create or select a workspace first." };
+    }
+    if (error instanceof TenantForbiddenError) {
+      return { message: "You do not have permission to manage social accounts in this workspace." };
+    }
+    throw error;
+  }
+
+  const parsed = confirmInstagramAccountSchema.safeParse({
+    accountId: field(formData, "accountId"),
+  });
+  if (!parsed.success) {
+    return { message: "Please select a valid Instagram account." };
+  }
+
+  const cookieStore = await cookies();
+  const selectionToken = cookieStore.get(IG_SELECT_COOKIE)?.value;
+  if (!selectionToken) {
+    return { message: "Your Instagram account selection expired. Please reconnect Instagram." };
+  }
+
+  const db = getDb();
+  let stateRecord;
+  try {
+    stateRecord = await consumeOAuthState(db, {
+      stateToken: selectionToken,
+      provider: "INSTAGRAM",
+      expectedUserId: ctx.userId,
+      expectedOrganizationId: ctx.organizationId,
+      expectedIntent: "ig_select",
+    });
+  } catch (error) {
+    cookieStore.delete(IG_SELECT_COOKIE);
+    if (error instanceof OAuthStateError) {
+      return {
+        message: "Your Instagram account selection expired or was already used. Please try again.",
+      };
+    }
+    logUnexpectedError("confirmInstagramAccountAction.consume", error);
+    return { message: "We couldn't complete the Instagram account connection." };
+  }
+
+  cookieStore.delete(IG_SELECT_COOKIE);
+
+  if (!stateRecord.pendingPayloadEnc) {
+    return { message: "No Instagram accounts were found in this authorization session." };
+  }
+
+  let payload: PendingInstagramPayload;
+  try {
+    const aad = `${ctx.organizationId}:${ctx.userId}:ig_select`;
+    payload = JSON.parse(
+      decryptToken(stateRecord.pendingPayloadEnc, aad),
+    ) as PendingInstagramPayload;
+  } catch {
+    return { message: "Your Instagram account selection could not be verified. Please reconnect." };
+  }
+
+  const selectedAccount = payload.accounts.find(
+    (a) => a.platformAccountId === parsed.data.accountId,
+  );
+  if (!selectedAccount) {
+    return { message: "The selected Instagram account is not authorized in this session." };
+  }
+
+  const effectiveScopes =
+    payload.accountScopesById?.[selectedAccount.platformAccountId] ?? payload.scopes;
+
+  if (
+    payload.intent === "publish_upgrade" &&
+    !effectiveScopes.includes(INSTAGRAM_PUBLISH_REQUIRED_SCOPE)
+  ) {
+    return {
+      message:
+        "Instagram did not grant publishing permission (instagram_content_publish). Your existing connection was preserved unchanged. Try enabling publishing again and approve the permission.",
+    };
+  }
+
+  try {
+    const verified = await verifyInstagramAccountAccess(
+      selectedAccount.platformAccountId,
+      payload.accessToken,
+    );
+
+    const parsedExpiry = payload.tokenExpiresAtIso ? new Date(payload.tokenExpiresAtIso) : null;
+    const tokenExpiresAt =
+      parsedExpiry && !Number.isNaN(parsedExpiry.getTime()) ? parsedExpiry : null;
+
+    await persistVerifiedLiveSocialAccount(
+      db,
+      ctx,
+      {
+        platform: "INSTAGRAM",
+        platformAccountId: verified.platformAccountId,
+        displayName: verified.displayName,
+        handle: verified.username,
+        avatarUrl: verified.avatarUrl,
+        accountType: verified.accountType,
+        scopes: effectiveScopes,
+        accessToken: payload.accessToken,
+        tokenExpiresAt,
+      },
+      { intent: payload.intent === "connect" ? "connect" : "reconnect" },
+    );
+  } catch (error) {
+    if (error instanceof UnsupportedInstagramAccountTypeError) {
+      return { message: error.message };
+    }
+    if (error instanceof DuplicateSocialAccountError) {
+      return { message: error.message };
+    }
+    if (error instanceof MetaApiError) {
+      return {
+        message: "Meta rejected verification of this Instagram account. Please try reconnecting.",
+      };
+    }
+    logUnexpectedError("confirmInstagramAccountAction.persist", error);
+    return { message: "We couldn't save the Instagram account connection. Please try again." };
+  }
+
+  revalidateAccountPages();
+  redirect(
+    payload.intent === "publish_upgrade"
+      ? "/accounts?connected=instagram_publish"
+      : "/accounts?connected=instagram",
+  );
+}
+
+export async function cancelInstagramAccountSelectionAction() {
+  (await cookies()).delete(IG_SELECT_COOKIE);
   redirect("/accounts");
 }
 

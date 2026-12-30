@@ -10,8 +10,10 @@ import { getOrgContext } from "@/lib/dal";
 import { getDb } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import type { DiscoveredFacebookPage } from "@/services/integrations/facebook-oauth";
+import type { DiscoveredInstagramAccount } from "@/services/integrations/instagram-oauth";
 import {
   FB_SELECT_COOKIE,
+  IG_SELECT_COOKIE,
   readPendingOAuthSelection,
 } from "@/services/integrations/oauth-state";
 import {
@@ -22,6 +24,10 @@ import { listConnectedSocialAccounts } from "@/services/social-accounts/social-a
 import { AccountCard, type SocialAccountCardData } from "./account-card";
 import { ConnectChannelMenu, type ConnectablePlatformOption } from "./connect-channel-menu";
 import { FacebookPageSelectorDialog } from "./facebook-page-selector-dialog";
+import {
+  InstagramAccountSelectorDialog,
+  type SelectableInstagramAccount,
+} from "./instagram-account-selector-dialog";
 import { PlatformIcon } from "./platform-icon";
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -34,10 +40,12 @@ const ERROR_MESSAGES: Record<string, string> = {
   expired_state: "The authorization session expired or was already used. Please try again.",
   no_facebook_pages:
     "No manageable Facebook Pages were returned. In Facebook's authorization dialog, select your Page and try again.",
+  no_instagram_accounts:
+    "No assigned Instagram Professional accounts were returned. In Meta's authorization dialog, select your Business Portfolio and Instagram account and try again.",
   facebook_publish_scope_denied:
     "Facebook did not grant posting permission (pages_manage_posts). Your existing connection was preserved.",
   instagram_publish_scope_denied:
-    "Instagram did not grant publishing permission (instagram_business_content_publish). Your existing connection was preserved.",
+    "Instagram did not grant publishing permission (instagram_content_publish). Your existing connection was preserved.",
   facebook_exchange_failed:
     "We couldn't complete Facebook Page authentication with Meta. Please try again.",
   instagram_exchange_failed:
@@ -84,11 +92,22 @@ type PendingFacebookPayload = {
   pages: DiscoveredFacebookPage[];
 };
 
+type PendingInstagramPayload = {
+  scopes: string[];
+  intent: "connect" | "reconnect" | "publish_upgrade";
+  accounts: DiscoveredInstagramAccount[];
+};
+
 /** Reads the authenticated session and business-scoped channels; render inside <Suspense>. */
 export async function AccountsView({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; connected?: string; fb_select?: string }>;
+  searchParams: Promise<{
+    error?: string;
+    connected?: string;
+    fb_select?: string;
+    ig_select?: string;
+  }>;
 }) {
   await connection();
   const [{ active, user }, params] = await Promise.all([getOrgContext(), searchParams]);
@@ -141,6 +160,28 @@ export async function AccountsView({
     }
   }
 
+  let pendingInstagramAccounts: SelectableInstagramAccount[] | null = null;
+  if (canManage && params.ig_select === "1") {
+    const selectionToken = (await cookies()).get(IG_SELECT_COOKIE)?.value;
+    const pending = await readPendingOAuthSelection<PendingInstagramPayload>(db, {
+      selectionToken,
+      provider: "INSTAGRAM",
+      expectedIntent: "ig_select",
+      userId: user.id,
+      organizationId: active.organization.id,
+      aad: `${active.organization.id}:${user.id}:ig_select`,
+    });
+    if (pending?.data?.accounts?.length) {
+      // Strip access tokens before passing Instagram account list to Client Component.
+      pendingInstagramAccounts = pending.data.accounts.map((a) => ({
+        platformAccountId: a.platformAccountId,
+        displayName: a.displayName,
+        username: a.username,
+        accountType: a.accountType,
+      }));
+    }
+  }
+
   const errorMessage =
     typeof params.error === "string"
       ? ERROR_MESSAGES[params.error] ?? "Channel connection failed. Please try again."
@@ -150,6 +191,10 @@ export async function AccountsView({
 
   const connectedFacebookPageIds = accounts
     .filter((a) => a.platform === "FACEBOOK" && a.status === "ACTIVE" && Boolean(a.lastVerifiedAt))
+    .map((a) => a.platformAccountId);
+
+  const connectedInstagramAccountIds = accounts
+    .filter((a) => a.platform === "INSTAGRAM" && a.status === "ACTIVE" && Boolean(a.lastVerifiedAt))
     .map((a) => a.platformAccountId);
 
   const connectablePlatforms: ConnectablePlatformOption[] = platformSnapshots
@@ -212,6 +257,13 @@ export async function AccountsView({
         <FacebookPageSelectorDialog
           pages={pendingPages}
           connectedPageIds={connectedFacebookPageIds}
+        />
+      ) : null}
+
+      {pendingInstagramAccounts ? (
+        <InstagramAccountSelectorDialog
+          accounts={pendingInstagramAccounts}
+          connectedAccountIds={connectedInstagramAccountIds}
         />
       ) : null}
 

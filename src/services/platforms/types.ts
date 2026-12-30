@@ -9,10 +9,7 @@ import {
 import type { PublishRetryClass, SocialAccountStatus } from "@/generated/prisma/enums";
 import type { PlatformMediaType, PlatformValidationIssue } from "@/lib/platform-validation";
 import type { verifyFacebookPageAccess } from "@/services/integrations/facebook-oauth";
-import type {
-  refreshInstagramLongLivedToken,
-  verifyInstagramProfessionalProfile,
-} from "@/services/integrations/instagram-oauth";
+import type { verifyInstagramAccountAccess } from "@/services/integrations/instagram-oauth";
 
 export type PlatformOperation = "connect" | "verify" | "publish" | "analytics";
 
@@ -76,8 +73,7 @@ export type PlatformVerifyInput = {
 
 export type PlatformVerifyOverrides = {
   verifyFacebookPage?: typeof verifyFacebookPageAccess;
-  verifyInstagramProfile?: typeof verifyInstagramProfessionalProfile;
-  refreshInstagramToken?: typeof refreshInstagramLongLivedToken;
+  verifyInstagramAccount?: typeof verifyInstagramAccountAccess;
 };
 
 export type PlatformVerifyResult = {

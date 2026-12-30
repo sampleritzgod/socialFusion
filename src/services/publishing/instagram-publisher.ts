@@ -251,7 +251,7 @@ export function classifyInstagramError(input: {
       retryClass: "PERMANENT",
       isUncertain: false,
       message:
-        "Missing Instagram publishing permission (instagram_business_content_publish). Enable publishing in Channels.",
+        "Missing Instagram publishing permission (instagram_content_publish). Enable publishing in Channels.",
     };
   }
 
@@ -357,7 +357,7 @@ export async function fetchInstagramPublishingLimit(
 ): Promise<InstagramPublishingLimit> {
   const graphVersion = input.graphVersion ?? getMetaGraphApiVersion();
   const url = new URL(
-    `https://graph.instagram.com/${graphVersion}/${encodeURIComponent(input.igUserId)}/content_publishing_limit`,
+    `https://graph.facebook.com/${graphVersion}/${encodeURIComponent(input.igUserId)}/content_publishing_limit`,
   );
   url.searchParams.set("fields", "quota_usage,config");
 
@@ -436,7 +436,7 @@ async function fetchInstagramPermalinkUrl(
 ): Promise<string | null> {
   try {
     const url = new URL(
-      `https://graph.instagram.com/${graphVersion}/${encodeURIComponent(publishedMediaId)}`,
+      `https://graph.facebook.com/${graphVersion}/${encodeURIComponent(publishedMediaId)}`,
     );
     url.searchParams.set("fields", "permalink,shortcode");
     const res = await fetchImpl(url, {
@@ -460,8 +460,9 @@ function defaultSleep(ms: number): Promise<void> {
 }
 
 /**
- * Publishes a single-image Instagram feed post using the official Instagram API
- * with Instagram Login (`graph.instagram.com`):
+ * Publishes a single-image Instagram feed post using the Meta Graph API
+ * (`graph.facebook.com`) with a per-customer Business Integration System User
+ * Access Token:
  *   1. Preflight `GET /{ig-user-id}/content_publishing_limit`
  *   2. `POST /{ig-user-id}/media` (create container)
  *   3. Bounded `GET /{container-id}?fields=status_code,status` polling
@@ -514,7 +515,7 @@ export async function publishToInstagramFeed(
   let containerRes: Response;
   try {
     containerRes = await fetchImpl(
-      `https://graph.instagram.com/${graphVersion}/${encodeURIComponent(input.igUserId)}/media`,
+      `https://graph.facebook.com/${graphVersion}/${encodeURIComponent(input.igUserId)}/media`,
       {
         method: "POST",
         headers: {
@@ -590,7 +591,7 @@ export async function publishToInstagramFeed(
     }
 
     const statusUrl = new URL(
-      `https://graph.instagram.com/${graphVersion}/${encodeURIComponent(containerId)}`,
+      `https://graph.facebook.com/${graphVersion}/${encodeURIComponent(containerId)}`,
     );
     statusUrl.searchParams.set("fields", "status_code,status");
 
@@ -702,7 +703,7 @@ export async function publishToInstagramFeed(
   let publishRes: Response;
   try {
     publishRes = await fetchImpl(
-      `https://graph.instagram.com/${graphVersion}/${encodeURIComponent(input.igUserId)}/media_publish`,
+      `https://graph.facebook.com/${graphVersion}/${encodeURIComponent(input.igUserId)}/media_publish`,
       {
         method: "POST",
         headers: {

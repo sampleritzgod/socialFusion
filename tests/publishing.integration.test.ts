@@ -22,6 +22,7 @@ const savedKey = process.env.TOKEN_ENCRYPTION_KEY;
 const savedVersion = process.env.META_GRAPH_API_VERSION;
 const savedIgAppId = process.env.META_INSTAGRAM_APP_ID;
 const savedIgSecret = process.env.META_INSTAGRAM_APP_SECRET;
+const savedIgConfigId = process.env.META_INSTAGRAM_CONFIG_ID;
 const savedIgRedirect = process.env.META_INSTAGRAM_REDIRECT_URI;
 
 async function seedFixture() {
@@ -182,6 +183,8 @@ afterEach(() => {
   else process.env.META_INSTAGRAM_APP_ID = savedIgAppId;
   if (savedIgSecret === undefined) delete process.env.META_INSTAGRAM_APP_SECRET;
   else process.env.META_INSTAGRAM_APP_SECRET = savedIgSecret;
+  if (savedIgConfigId === undefined) delete process.env.META_INSTAGRAM_CONFIG_ID;
+  else process.env.META_INSTAGRAM_CONFIG_ID = savedIgConfigId;
   if (savedIgRedirect === undefined) delete process.env.META_INSTAGRAM_REDIRECT_URI;
   else process.env.META_INSTAGRAM_REDIRECT_URI = savedIgRedirect;
   vi.restoreAllMocks();
@@ -543,6 +546,7 @@ describe("Facebook publishing service PostgreSQL integration (socialfusion_test)
   it("publishes Instagram single-image posts end-to-end with idempotency, tenant isolation, RBAC, and mixed FB+IG partial failure", async () => {
     process.env.META_INSTAGRAM_APP_ID = "ig-test-app";
     process.env.META_INSTAGRAM_APP_SECRET = "ig-test-secret";
+    process.env.META_INSTAGRAM_CONFIG_ID = "1514132037523802";
     process.env.META_INSTAGRAM_REDIRECT_URI =
       "http://localhost:3000/api/integrations/instagram/callback";
 
@@ -558,11 +562,11 @@ describe("Facebook publishing service PostgreSQL integration (socialfusion_test)
         handle: "orgaig",
         accountType: "BUSINESS",
         status: "ACTIVE",
-        scopes: ["instagram_business_basic", "instagram_business_content_publish"],
+        scopes: ["instagram_basic", "instagram_content_publish"],
         pageTasks: [],
         accessTokenEnc: encIg.ciphertext,
         encryptionKeyVersion: encIg.keyVersion,
-        tokenExpiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        tokenExpiresAt: null,
         lastVerifiedAt: new Date(),
       },
     });
@@ -652,10 +656,10 @@ describe("Facebook publishing service PostgreSQL integration (socialfusion_test)
     });
     const mixedFetch = vi.fn<typeof fetch>().mockImplementation(async (url) => {
       const u = String(url);
-      if (u.includes("graph.facebook.com") && u.endsWith("/photos")) {
+      if (u.includes("/111000111/photos")) {
         return new Response(JSON.stringify({ id: "fb_p", post_id: "111000111_mix" }), { status: 200 });
       }
-      if (u.includes("graph.facebook.com")) {
+      if (u.includes("/111000111_mix")) {
         return new Response(JSON.stringify({ permalink_url: "https://www.facebook.com/111/posts/mix/" }), { status: 200 });
       }
       return new Response(JSON.stringify({ error: { code: 190 } }), { status: 400 });

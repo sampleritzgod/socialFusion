@@ -7,6 +7,7 @@ type Db = PrismaClient | Prisma.TransactionClient;
 
 export const OAUTH_NONCE_COOKIE = "sf_oauth_nonce";
 export const FB_SELECT_COOKIE = "sf_fb_select";
+export const IG_SELECT_COOKIE = "sf_ig_select";
 const ALLOWED_RETURN_PATHS = new Set(["/accounts"]);
 const DEFAULT_TTL_MINUTES = 10;
 
@@ -56,7 +57,7 @@ export async function createOAuthState(
     provider: Platform;
     organizationId: string;
     userId: string;
-    intent?: "connect" | "reconnect" | "publish_upgrade" | "fb_select";
+    intent?: "connect" | "reconnect" | "publish_upgrade" | "fb_select" | "ig_select";
     codeVerifier?: string | null;
     returnTo?: string | null;
     pendingPayloadEnc?: string | null;
@@ -157,9 +158,11 @@ export async function readPendingOAuthSelection<T>(
     userId: string;
     organizationId: string;
     aad: string;
+    expectedIntent?: "fb_select" | "ig_select";
   },
 ): Promise<{ id: string; intent: string; data: T } | null> {
   if (!input.selectionToken || input.selectionToken.length < 16) return null;
+  const expectedIntent = input.expectedIntent ?? "fb_select";
   const stateHash = hashOAuthToken(input.selectionToken);
   const record = await db.oAuthState.findUnique({
     where: { stateHash },
@@ -178,7 +181,7 @@ export async function readPendingOAuthSelection<T>(
   if (
     !record ||
     record.provider !== input.provider ||
-    record.intent !== "fb_select" ||
+    record.intent !== expectedIntent ||
     record.userId !== input.userId ||
     record.organizationId !== input.organizationId ||
     record.consumedAt !== null ||

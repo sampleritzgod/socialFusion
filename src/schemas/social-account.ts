@@ -18,6 +18,17 @@ export const confirmFacebookPageSchema = z.object({
   pageId: facebookPageIdSchema,
 });
 
+export const instagramAccountIdSchema = z
+  .string()
+  .trim()
+  .min(1, "Select an Instagram account")
+  .max(64, "Invalid Instagram account ID")
+  .regex(/^[0-9]+$/, "Invalid Instagram account ID");
+
+export const confirmInstagramAccountSchema = z.object({
+  accountId: instagramAccountIdSchema,
+});
+
 export const verifySocialAccountSchema = z.object({
   accountId: socialAccountIdSchema,
 });
@@ -27,5 +38,6 @@ export const disconnectSocialAccountSchema = z.object({
 });
 
 export type ConfirmFacebookPageInput = z.infer<typeof confirmFacebookPageSchema>;
+export type ConfirmInstagramAccountInput = z.infer<typeof confirmInstagramAccountSchema>;
 export type VerifySocialAccountInput = z.infer<typeof verifySocialAccountSchema>;
 export type DisconnectSocialAccountInput = z.infer<typeof disconnectSocialAccountSchema>;

@@ -145,7 +145,7 @@ describe("Instagram Graph API publishing flow, quota check, polling & error clas
       ),
     ).toEqual({ quotaUsage: 3, quotaTotal: 100, quotaDuration: 86400 });
     expect(String(underLimitFetch.mock.calls[0]?.[0])).toContain(
-      "https://graph.instagram.com/v25.0/17841400001/content_publishing_limit",
+      "https://graph.facebook.com/v25.0/17841400001/content_publishing_limit",
     );
     expect(String(underLimitFetch.mock.calls[0]?.[0])).not.toContain("ig-secret-token");
 
@@ -400,6 +400,9 @@ describe("Instagram Graph API publishing flow, quota check, polling & error clas
     // Error classification table checks.
     expect(classifyInstagramError({ code: 190, phase: "publish" }).retryClass).toBe("AUTH_REQUIRED");
     expect(classifyInstagramError({ code: 10, phase: "container" }).retryClass).toBe("PERMANENT");
+    expect(classifyInstagramError({ code: 10, phase: "container" }).message).toContain(
+      "instagram_content_publish",
+    );
     expect(classifyInstagramError({ subcode: 2207042, phase: "container" }).retryClass).toBe("RATE_LIMITED");
     expect(classifyInstagramError({ subcode: 2207004, phase: "container" }).retryClass).toBe("PERMANENT");
     expect(classifyInstagramError({ subcode: 2207005, phase: "container" }).retryClass).toBe("PERMANENT");

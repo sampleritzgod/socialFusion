@@ -27,6 +27,7 @@ const serverSchema = z.object({
   META_APP_SECRET: z.string().optional(),
   META_INSTAGRAM_APP_ID: z.string().optional(),
   META_INSTAGRAM_APP_SECRET: z.string().optional(),
+  META_INSTAGRAM_CONFIG_ID: z.string().optional(),
   META_GRAPH_API_VERSION: z
     .string()
     .regex(/^v\d+\.\d+$/, "META_GRAPH_API_VERSION must match format vXX.Y")
@@ -49,6 +50,9 @@ export type ServerEnv = z.infer<typeof serverSchema> & {
 };
 
 const graphApiVersionSchema = z.string().regex(/^v\d+\.\d+$/);
+const instagramConfigIdSchema = z
+  .string()
+  .regex(/^\d+$/, "META_INSTAGRAM_CONFIG_ID must be a numeric Meta configuration ID.");
 const httpUrlSchema = z.string().url().refine((value) => {
   try {
     const parsed = new URL(value);
@@ -149,10 +153,13 @@ export function isInstagramIntegrationConfigured(): boolean {
   const appId = nonEmpty(process.env.META_INSTAGRAM_APP_ID);
   const appSecret = nonEmpty(process.env.META_INSTAGRAM_APP_SECRET);
   const redirectUri = nonEmpty(process.env.META_INSTAGRAM_REDIRECT_URI);
+  const configId = nonEmpty(process.env.META_INSTAGRAM_CONFIG_ID);
   return Boolean(
     appId &&
       appSecret &&
       redirectUri &&
+      configId &&
+      instagramConfigIdSchema.safeParse(configId).success &&
       httpUrlSchema.safeParse(redirectUri).success &&
       hasValidBase64Key32(process.env.TOKEN_ENCRYPTION_KEY),
   );
@@ -192,14 +199,21 @@ export function getInstagramOAuthConfig(): {
   appId: string;
   appSecret: string;
   redirectUri: string;
+  configId: string;
   graphVersion: string;
 } {
   const appId = nonEmpty(process.env.META_INSTAGRAM_APP_ID);
   const appSecret = nonEmpty(process.env.META_INSTAGRAM_APP_SECRET);
   const redirectUri = nonEmpty(process.env.META_INSTAGRAM_REDIRECT_URI);
-  if (!appId || !appSecret || !redirectUri) {
+  const configId = nonEmpty(process.env.META_INSTAGRAM_CONFIG_ID);
+  if (!appId || !appSecret || !redirectUri || !configId) {
     throw new IntegrationConfigError(
-      "Instagram OAuth is not configured. Set META_INSTAGRAM_APP_ID, META_INSTAGRAM_APP_SECRET, and META_INSTAGRAM_REDIRECT_URI.",
+      "Instagram OAuth is not configured. Set META_INSTAGRAM_APP_ID, META_INSTAGRAM_APP_SECRET, META_INSTAGRAM_REDIRECT_URI, and META_INSTAGRAM_CONFIG_ID.",
+    );
+  }
+  if (!instagramConfigIdSchema.safeParse(configId).success) {
+    throw new IntegrationConfigError(
+      "META_INSTAGRAM_CONFIG_ID must be a numeric Meta configuration ID.",
     );
   }
   if (!httpUrlSchema.safeParse(redirectUri).success) {
@@ -214,6 +228,7 @@ export function getInstagramOAuthConfig(): {
     appId,
     appSecret,
     redirectUri,
+    configId,
     graphVersion: getMetaGraphApiVersion(),
   };
 }
