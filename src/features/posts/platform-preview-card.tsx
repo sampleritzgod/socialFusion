@@ -1,10 +1,11 @@
 "use client";
 
-import { AlertTriangle, FileText, Image as ImageIcon, Video } from "lucide-react";
+import { AlertTriangle, ArrowRight, FileText, Image as ImageIcon, Video } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { formatAccountHandle, PLATFORM_META } from "@/config/platforms";
 import { PlatformIcon } from "@/features/social-accounts/platform-icon";
+import { analyzeInstagramImageForFeed } from "@/lib/instagram-media-adaptation";
 import {
   PLATFORM_CONSTRAINTS,
   type PlatformValidationIssue,
@@ -231,6 +232,96 @@ export function PlatformPreviewCard({
                 <ImageIcon className="size-5 opacity-60" aria-hidden />
                 <span>No media selected. Instagram feed posts require at least one image or video.</span>
               </div>
+            ) : media.length === 1 && !isVideoMedia(media[0]) ? (
+              (() => {
+                const igMedia = media[0];
+                const igAnalysis = analyzeInstagramImageForFeed({
+                  width: igMedia.width,
+                  height: igMedia.height,
+                  mimeType: igMedia.mimeType,
+                  bytes: igMedia.bytes,
+                });
+                const badgeVariant =
+                  igAnalysis.status === "auto_adapted"
+                    ? "warning"
+                    : igAnalysis.status === "jpeg_optimized"
+                      ? "outline"
+                      : "success";
+                const frameClass =
+                  igAnalysis.targetPreset === "portrait"
+                    ? "aspect-[4/5] max-h-80"
+                    : igAnalysis.targetPreset === "wide"
+                      ? "aspect-[191/100]"
+                      : igMedia.width && igMedia.height
+                        ? "max-h-80 w-full"
+                        : "aspect-square max-h-80";
+                const frameStyle =
+                  igAnalysis.targetPreset === "original" && igMedia.width && igMedia.height
+                    ? { aspectRatio: `${igMedia.width} / ${igMedia.height}` }
+                    : undefined;
+                const dimensionHint =
+                  igMedia.width && igMedia.height
+                    ? igAnalysis.needsAspectCrop
+                      ? `${igMedia.width}×${igMedia.height} → ${igAnalysis.targetRatioLabel}`
+                      : `${igMedia.width}×${igMedia.height}`
+                    : null;
+
+                return (
+                  <div className="space-y-2">
+                    <div
+                      className="flex items-center gap-2.5 rounded-xl border border-border bg-secondary/30 px-3 py-2"
+                      aria-label="Instagram image adaptation summary"
+                    >
+                      <div className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-background/70">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={igMedia.fileUrl}
+                          alt={`Original ${igMedia.name}`}
+                          className="size-full object-contain"
+                        />
+                      </div>
+                      <ArrowRight
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant={badgeVariant} className="text-[10px]">
+                            {igAnalysis.statusLabel}
+                          </Badge>
+                          {igAnalysis.needsAspectCrop && igAnalysis.needsJpegOptimization ? (
+                            <Badge variant="outline" className="text-[10px]">
+                              JPEG optimized for Instagram
+                            </Badge>
+                          ) : null}
+                          {dimensionHint ? (
+                            <span className="text-[10px] text-muted-foreground tabular-nums">
+                              {dimensionHint}
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="text-[11px] leading-snug text-muted-foreground">
+                          {igAnalysis.statusDetail}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div
+                      className={cn(
+                        "relative overflow-hidden rounded-xl border border-border bg-secondary/40",
+                        frameClass,
+                      )}
+                      style={frameStyle}
+                    >
+                      <MediaItemView
+                        media={igMedia}
+                        className="size-full [&_img]:object-cover [&_img]:object-center"
+                        onPreviewMedia={onPreviewMedia}
+                      />
+                    </div>
+                  </div>
+                );
+              })()
             ) : media.length === 1 ? (
               <div className="overflow-hidden rounded-xl border border-border">
                 <MediaItemView

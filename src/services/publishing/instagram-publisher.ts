@@ -2,18 +2,28 @@ import "server-only";
 import { z } from "zod";
 import { getMetaGraphApiVersion } from "@/config/env";
 import type { PublishRetryClass } from "@/generated/prisma/enums";
+import {
+  analyzeInstagramImageForFeed,
+  INSTAGRAM_MAX_ASPECT_RATIO,
+  INSTAGRAM_MAX_IMAGE_BYTES,
+  INSTAGRAM_MIN_ASPECT_RATIO,
+  type InstagramFeedAspectPreset,
+} from "@/lib/instagram-media-adaptation";
 import { ALLOWED_IMAGE_MIME_TYPES } from "@/schemas/media";
 import {
   PlatformPublishProviderError,
   PlatformPublishValidationError,
 } from "@/services/platforms/types";
 
+export {
+  INSTAGRAM_MAX_ASPECT_RATIO,
+  INSTAGRAM_MAX_IMAGE_BYTES,
+  INSTAGRAM_MIN_ASPECT_RATIO,
+};
+
 const ALLOWED_SOURCE_IMAGE_MIMES = new Set<string>(ALLOWED_IMAGE_MIME_TYPES);
 
 export const INSTAGRAM_MAX_CAPTION_LENGTH = 2200;
-export const INSTAGRAM_MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MiB official Meta limit
-export const INSTAGRAM_MIN_ASPECT_RATIO = 0.795; // 4:5 portrait with rounding tolerance
-export const INSTAGRAM_MAX_ASPECT_RATIO = 1.915; // 1.91:1 landscape with rounding tolerance
 
 export const DEFAULT_IG_POLL_MAX_ATTEMPTS = 8;
 export const DEFAULT_IG_POLL_INTERVAL_MS = 1500;
@@ -29,6 +39,9 @@ export type ValidatedInstagramPublishPayload = {
   sourceUrl: string;
   sourcePublicId: string;
   needsJpegConversion: boolean;
+  needsAspectAdaptation: boolean;
+  targetAspectPreset: InstagramFeedAspectPreset;
+  dimensionsUnknown: boolean;
 };
 
 export type InstagramPublishingLimit = {
@@ -180,21 +193,12 @@ export function validateInstagramPublishPayload(input: {
     );
   }
 
-  if (
-    typeof photo.width === "number" &&
-    photo.width > 0 &&
-    typeof photo.height === "number" &&
-    photo.height > 0
-  ) {
-    const ratio = photo.width / photo.height;
-    if (ratio < INSTAGRAM_MIN_ASPECT_RATIO || ratio > INSTAGRAM_MAX_ASPECT_RATIO) {
-      throw new InstagramPublishValidationError(
-        "Instagram feed images must have an aspect ratio between 4:5 (portrait) and 1.91:1 (landscape). Use Adapt image in Media Library to crop it.",
-      );
-    }
-  }
-
-  const exceedsByteCap = typeof photo.bytes === "number" && photo.bytes > INSTAGRAM_MAX_IMAGE_BYTES;
+  const analysis = analyzeInstagramImageForFeed({
+    width: photo.width,
+    height: photo.height,
+    mimeType: normalizedMime,
+    bytes: photo.bytes,
+  });
 
   return {
     kind: "image",
@@ -203,7 +207,10 @@ export function validateInstagramPublishPayload(input: {
     sourceMimeType: normalizedMime,
     sourceUrl: url,
     sourcePublicId: publicId,
-    needsJpegConversion: normalizedMime !== "image/jpeg" || exceedsByteCap,
+    needsJpegConversion: analysis.needsJpegOptimization,
+    needsAspectAdaptation: analysis.needsAspectCrop,
+    targetAspectPreset: analysis.targetPreset,
+    dimensionsUnknown: analysis.dimensionsUnknown,
   };
 }
 
@@ -299,7 +306,7 @@ export function classifyInstagramError(input: {
       retryClass: "PERMANENT",
       isUncertain: false,
       message:
-        "Instagram rejected the image aspect ratio. Crop it between 4:5 and 1.91:1 in Media Library.",
+        "Instagram rejected the image aspect ratio. Review the preview or try a different image.",
     };
   }
 

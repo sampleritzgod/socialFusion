@@ -7,7 +7,10 @@ import {
   hasInstagramPublishCapability,
   verifyInstagramAccountAccess,
 } from "@/services/integrations/instagram-oauth";
-import { adaptImageBuffer } from "@/services/media/image-processor";
+import {
+  ImageProcessingError,
+  prepareInstagramFeedImageBuffer,
+} from "@/services/media/image-processor";
 import { CloudinaryMediaStorageProvider } from "@/services/media/storage";
 import {
   INSTAGRAM_MAX_ASPECT_RATIO,
@@ -34,7 +37,7 @@ function createDefaultCloudinaryDerivativeUploader(
     const cloudinary = getCloudinaryConfig();
     if (!cloudinary) {
       throw new InstagramPublishValidationError(
-        "Cloudinary must be configured to convert PNG/WebP images to a publicly reachable HTTPS JPEG for Instagram publishing.",
+        "Cloudinary must be configured to upload adapted or JPEG-optimized images for Instagram publishing.",
       );
     }
     const provider = new CloudinaryMediaStorageProvider(cloudinary, fetchImpl);
@@ -179,7 +182,12 @@ export const instagramPlatformIntegration: PlatformIntegration = {
     let imageUrl = mediaItem.url;
     let cleanupDerivative: (() => Promise<void>) | null = null;
 
-    if (payload.needsJpegConversion) {
+    const needsProcessing =
+      payload.needsAspectAdaptation ||
+      payload.needsJpegConversion ||
+      payload.dimensionsUnknown;
+
+    if (needsProcessing) {
       let sourceBuffer: Buffer;
       try {
         const readResult = await input.readMedia({
@@ -196,43 +204,53 @@ export const instagramPlatformIntegration: PlatformIntegration = {
         });
       }
 
-      const converted = await adaptImageBuffer({
-        buffer: sourceBuffer,
-        preset: "original",
-        outputMimeType: "image/jpeg",
-      });
-
-      if (converted.bytes > INSTAGRAM_MAX_IMAGE_BYTES) {
+      let prepared: Awaited<ReturnType<typeof prepareInstagramFeedImageBuffer>>;
+      try {
+        prepared = await prepareInstagramFeedImageBuffer({ buffer: sourceBuffer });
+      } catch (err) {
+        if (err instanceof ImageProcessingError) {
+          throw new InstagramPublishValidationError(err.message);
+        }
         throw new InstagramPublishValidationError(
-          "Image exceeds Instagram's 8 MB maximum file size even after JPEG conversion.",
+          "Could not process this image for Instagram. Please try a different image.",
         );
       }
 
-      const ratio = converted.width / converted.height;
+      if (prepared.bytes > INSTAGRAM_MAX_IMAGE_BYTES) {
+        throw new InstagramPublishValidationError(
+          "Adapted image exceeds Instagram's 8 MB maximum file size even after JPEG optimization.",
+        );
+      }
+
+      const ratio = prepared.width / prepared.height;
       if (ratio < INSTAGRAM_MIN_ASPECT_RATIO || ratio > INSTAGRAM_MAX_ASPECT_RATIO) {
         throw new InstagramPublishValidationError(
-          "Instagram feed images must have an aspect ratio between 4:5 (portrait) and 1.91:1 (landscape). Use Adapt image in Media Library to crop it.",
+          "Adapted image dimensions could not meet Instagram's supported aspect-ratio range (4:5 to 1.91:1).",
         );
       }
 
-      const uploader =
-        input.uploadPublishDerivative ?? createDefaultCloudinaryDerivativeUploader(input.fetchImpl);
-      try {
-        const uploaded = await uploader({
-          organizationId: input.organizationId,
-          buffer: converted.buffer,
-          mimeType: "image/jpeg",
-          extension: "jpg",
-        });
-        imageUrl = uploaded.url;
-        cleanupDerivative = uploaded.cleanup;
-      } catch (err) {
-        if (err instanceof InstagramPublishValidationError) throw err;
-        throw new InstagramPublishProviderError({
-          retryClass: "TRANSIENT",
-          providerErrorCode: "DERIVATIVE_UPLOAD_FAILED",
-          message: "Could not prepare a temporary JPEG image for Instagram publishing.",
-        });
+      if (prepared.modified) {
+        const uploader =
+          input.uploadPublishDerivative ??
+          createDefaultCloudinaryDerivativeUploader(input.fetchImpl);
+        try {
+          const uploaded = await uploader({
+            organizationId: input.organizationId,
+            buffer: prepared.buffer,
+            mimeType: "image/jpeg",
+            extension: "jpg",
+          });
+          imageUrl = uploaded.url;
+          cleanupDerivative = uploaded.cleanup;
+        } catch (err) {
+          if (err instanceof InstagramPublishValidationError) throw err;
+          throw new InstagramPublishProviderError({
+            retryClass: "TRANSIENT",
+            providerErrorCode: "DERIVATIVE_UPLOAD_FAILED",
+            message: "Could not upload the Instagram-adapted image right now. You may safely retry.",
+            isUncertain: false,
+          });
+        }
       }
     }
 

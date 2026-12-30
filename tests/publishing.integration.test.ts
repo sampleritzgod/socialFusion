@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import sharp from "sharp";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { encryptToken } from "@/lib/crypto/token-encryption";
@@ -674,5 +675,197 @@ describe("Facebook publishing service PostgreSQL integration (socialfusion_test)
     const refreshedIg = await testDb.socialAccount.findUniqueOrThrow({ where: { id: igAccount.id } });
     expect(refreshedIg.status).toBe("REAUTH_REQUIRED");
     expect(refreshedIg.accessTokenEnc).toBeNull();
+  });
+
+  it("keeps Facebook on the original 9:16 PNG while Instagram gets a 4:5 JPEG derivative and retry avoids duplicate posts", async () => {
+    process.env.META_INSTAGRAM_APP_ID = "ig-test-app";
+    process.env.META_INSTAGRAM_APP_SECRET = "ig-test-secret";
+    process.env.META_INSTAGRAM_CONFIG_ID = "1514132037523802";
+    process.env.META_INSTAGRAM_REDIRECT_URI =
+      "http://localhost:3000/api/integrations/instagram/callback";
+
+    const s = await seedFixture();
+    const encIg = encryptToken("IGAA_adapt_token", buildTokenAad(s.orgA.id, "INSTAGRAM"));
+    const igAccount = await testDb.socialAccount.create({
+      data: {
+        organizationId: s.orgA.id,
+        platform: "INSTAGRAM",
+        mode: "LIVE",
+        platformAccountId: "17841400123",
+        displayName: "Org A IG Adapt",
+        handle: "orgaigadapt",
+        accountType: "BUSINESS",
+        status: "ACTIVE",
+        scopes: ["instagram_basic", "instagram_content_publish"],
+        pageTasks: [],
+        accessTokenEnc: encIg.ciphertext,
+        encryptionKeyVersion: encIg.keyVersion,
+        tokenExpiresAt: null,
+        lastVerifiedAt: new Date(),
+      },
+    });
+
+    const originalPngBuffer = await sharp({
+      create: { width: 540, height: 960, channels: 4, background: { r: 20, g: 120, b: 90, alpha: 0.7 } },
+    })
+      .png()
+      .toBuffer();
+    const originalPngCopy = Buffer.from(originalPngBuffer);
+
+    const tallPng = await testDb.media.create({
+      data: {
+        organizationId: s.orgA.id,
+        uploadedById: s.ownerA.userId,
+        publicId: "cloudinary:socialfusion/publish-a/tall-916",
+        url: "https://res.cloudinary.com/demo/image/upload/v1/socialfusion/publish-a/tall-916.png",
+        type: "IMAGE",
+        mimeType: "image/png",
+        bytes: originalPngBuffer.length,
+        width: 540,
+        height: 960,
+        name: "tall-916.png",
+      },
+    });
+
+    const post = await createApprovedPost(s, {
+      content: "Cross-platform 9:16 PNG test",
+      socialAccountIds: [s.fbReadyA.id, igAccount.id],
+      mediaIds: [tallPng.id],
+    });
+
+    const fbCapture: { bytes: Buffer | null; mime: string | null; calls: number } = {
+      bytes: null,
+      mime: null,
+      calls: 0,
+    };
+
+    const firstFetch = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      const u = String(url);
+      if (u.includes("/111000111/photos")) {
+        fbCapture.calls += 1;
+        const form = init?.body as FormData;
+        const file = form.get("source") as File;
+        fbCapture.mime = file.type;
+        fbCapture.bytes = Buffer.from(await file.arrayBuffer());
+        return new Response(JSON.stringify({ id: "fb_p_916", post_id: "111000111_916" }), {
+          status: 200,
+        });
+      }
+      if (u.includes("/111000111_916")) {
+        return new Response(
+          JSON.stringify({ permalink_url: "https://www.facebook.com/111/posts/916/" }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`Unexpected fetch on attempt 1: ${u}`);
+    });
+
+    // Attempt 1: Facebook succeeds with the original 9:16 PNG; Instagram fails on temporary Cloudinary upload.
+    const firstResult = await publishApprovedPost(testDb, s.ownerA, post.id, {
+      requestIdempotencyKey: "adapt-attempt-1",
+      readMedia: async () => ({ buffer: originalPngBuffer }),
+      uploadPublishDerivative: async () => {
+        throw new Error("Temporary Cloudinary outage");
+      },
+      fetchImpl: firstFetch,
+    });
+
+    expect(firstResult.status).toBe("PARTIALLY_FAILED");
+    expect(firstResult.targets.find((t) => t.platform === "FACEBOOK")?.status).toBe("PUBLISHED");
+    expect(firstResult.targets.find((t) => t.platform === "INSTAGRAM")?.status).toBe("FAILED");
+    expect(fbCapture.calls).toBe(1);
+    expect(fbCapture.mime).toBe("image/png");
+    expect(fbCapture.bytes?.equals(originalPngCopy)).toBe(true);
+
+    // Attempt 2 (retry): ONLY Instagram runs, receives 4:5 JPEG derivative, cleans up, FB is untouched.
+    const cleanupSpy = vi.fn().mockResolvedValue(undefined);
+    let igDerivativeMeta: { width?: number; height?: number; mimeType: string; header: number[] } | null = null;
+    let igContainerBody = "";
+
+    const retryFetch = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      const u = String(url);
+      if (u.includes("/111000111/")) {
+        throw new Error("Facebook must NOT be re-published on retry!");
+      }
+      if (u.includes("content_publishing_limit")) {
+        return new Response(
+          JSON.stringify({ data: [{ quota_usage: 0, config: { quota_total: 100 } }] }),
+          { status: 200 },
+        );
+      }
+      if (u.endsWith("/17841400123/media")) {
+        igContainerBody = String(init?.body ?? "");
+        return new Response(JSON.stringify({ id: "ig_c_adapt" }), { status: 200 });
+      }
+      if (u.includes("/ig_c_adapt")) {
+        return new Response(JSON.stringify({ status_code: "FINISHED" }), { status: 200 });
+      }
+      if (u.endsWith("/17841400123/media_publish")) {
+        return new Response(JSON.stringify({ id: "1799990916" }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({ permalink: "https://www.instagram.com/p/ADAPTED45/" }),
+        { status: 200 },
+      );
+    });
+
+    const uploadRetrySpy = vi.fn(async (input: { buffer: Buffer; mimeType: string }) => {
+      const meta = await sharp(input.buffer).metadata();
+      igDerivativeMeta = {
+        width: meta.width,
+        height: meta.height,
+        mimeType: input.mimeType,
+        header: [...input.buffer.subarray(0, 3)],
+      };
+      return {
+        url: "https://res.cloudinary.com/demo/image/upload/v1/socialfusion/publish-a/igtmp_45.jpg",
+        cleanup: cleanupSpy,
+      };
+    });
+
+    const retried = await publishApprovedPost(testDb, s.ownerA, post.id, {
+      requestIdempotencyKey: "adapt-attempt-2",
+      readMedia: async () => ({ buffer: originalPngBuffer }),
+      uploadPublishDerivative: uploadRetrySpy,
+      fetchImpl: retryFetch,
+    });
+
+    expect(retried.status).toBe("PUBLISHED");
+    expect(retried.targets.find((t) => t.platform === "FACEBOOK")?.platformPostId).toBe(
+      "111000111_916",
+    );
+    expect(retried.targets.find((t) => t.platform === "INSTAGRAM")?.platformPostId).toBe(
+      "1799990916",
+    );
+    expect(igDerivativeMeta).toEqual({
+      width: 540,
+      height: 675,
+      mimeType: "image/jpeg",
+      header: [0xff, 0xd8, 0xff],
+    });
+    expect(igContainerBody).toContain("igtmp_45.jpg");
+    expect(cleanupSpy).toHaveBeenCalledTimes(1);
+
+    // Original Media row and source buffer remain completely untouched.
+    const mediaAfter = await testDb.media.findUniqueOrThrow({ where: { id: tallPng.id } });
+    expect(mediaAfter.publicId).toBe(tallPng.publicId);
+    expect(mediaAfter.url).toBe(tallPng.url);
+    expect(mediaAfter.mimeType).toBe("image/png");
+    expect(mediaAfter.width).toBe(540);
+    expect(mediaAfter.height).toBe(960);
+    expect(mediaAfter.bytes).toBe(originalPngCopy.length);
+    expect(originalPngBuffer.equals(originalPngCopy)).toBe(true);
+
+    // Replaying the retry idempotency key performs zero extra uploads or provider calls.
+    const retryCalls = retryFetch.mock.calls.length;
+    const replayed = await publishApprovedPost(testDb, s.ownerA, post.id, {
+      requestIdempotencyKey: "adapt-attempt-2",
+      readMedia: async () => ({ buffer: originalPngBuffer }),
+      uploadPublishDerivative: uploadRetrySpy,
+      fetchImpl: retryFetch,
+    });
+    expect(replayed).toEqual(retried);
+    expect(uploadRetrySpy).toHaveBeenCalledTimes(1);
+    expect(retryFetch).toHaveBeenCalledTimes(retryCalls);
   });
 });

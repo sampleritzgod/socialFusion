@@ -166,7 +166,7 @@ export function validatePostForTargets(input: {
           displayName: target.displayName,
           severity: "warning",
           code: "MEDIA_FORMAT_ADVISORY",
-          message: `${platformLabel} Graph API requires ${expected} for live image publishing; PNG/WebP files will need conversion.`,
+          message: `${platformLabel} Graph API requires ${expected} for live image publishing; PNG/WebP files will be automatically converted to JPEG on publish.`,
         });
       }
     }

@@ -1,10 +1,20 @@
 import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  analyzeInstagramImageForFeed,
+  computeInstagramFeedCropRegion,
+} from "@/lib/instagram-media-adaptation";
+import {
+  ImageProcessingError,
+  prepareInstagramFeedImageBuffer,
+} from "@/services/media/image-processor";
 import { getPlatformIntegration } from "@/services/platforms/registry";
 import {
   classifyInstagramError,
   fetchInstagramPublishingLimit,
+  INSTAGRAM_MAX_ASPECT_RATIO,
   INSTAGRAM_MAX_IMAGE_BYTES,
+  INSTAGRAM_MIN_ASPECT_RATIO,
   InstagramPublishProviderError,
   InstagramPublishValidationError,
   publishToInstagramFeed,
@@ -36,7 +46,7 @@ const cloudinaryJpeg = {
 };
 
 describe("Instagram publisher payload validation & HTTPS requirements", () => {
-  it("accepts valid Cloudinary JPEG and flags PNG/WebP or >8MB JPEG for conversion", () => {
+  it("accepts valid Cloudinary JPEG and flags PNG/WebP, >8MB JPEG, and out-of-range ratios for automatic adaptation", () => {
     expect(
       validateInstagramPublishPayload({
         effectiveCaption: "Hello Instagram!",
@@ -50,6 +60,9 @@ describe("Instagram publisher payload validation & HTTPS requirements", () => {
       sourceUrl: cloudinaryJpeg.url,
       sourcePublicId: cloudinaryJpeg.publicId,
       needsJpegConversion: false,
+      needsAspectAdaptation: false,
+      targetAspectPreset: "original",
+      dimensionsUnknown: false,
     });
 
     const pngValidated = validateInstagramPublishPayload({
@@ -65,15 +78,40 @@ describe("Instagram publisher payload validation & HTTPS requirements", () => {
       ],
     });
     expect(pngValidated.needsJpegConversion).toBe(true);
+    expect(pngValidated.needsAspectAdaptation).toBe(false);
+    expect(pngValidated.targetAspectPreset).toBe("original");
 
     const largeJpeg = validateInstagramPublishPayload({
       effectiveCaption: "Oversized JPEG",
       media: [{ ...cloudinaryJpeg, bytes: INSTAGRAM_MAX_IMAGE_BYTES + 1024 }],
     });
     expect(largeJpeg.needsJpegConversion).toBe(true);
+    expect(largeJpeg.needsAspectAdaptation).toBe(false);
+
+    const tall916 = validateInstagramPublishPayload({
+      effectiveCaption: "Tall 9:16",
+      media: [{ ...cloudinaryJpeg, width: 1080, height: 1920 }],
+    });
+    expect(tall916.needsAspectAdaptation).toBe(true);
+    expect(tall916.targetAspectPreset).toBe("portrait");
+    expect(tall916.needsJpegConversion).toBe(false);
+
+    const widePanoramic = validateInstagramPublishPayload({
+      effectiveCaption: "Panoramic",
+      media: [{ ...cloudinaryJpeg, width: 2400, height: 800 }],
+    });
+    expect(widePanoramic.needsAspectAdaptation).toBe(true);
+    expect(widePanoramic.targetAspectPreset).toBe("wide");
+    expect(widePanoramic.needsJpegConversion).toBe(false);
+
+    const unknownDims = validateInstagramPublishPayload({
+      effectiveCaption: "Unknown dimensions",
+      media: [{ ...cloudinaryJpeg, width: null, height: null }],
+    });
+    expect(unknownDims.dimensionsUnknown).toBe(true);
   });
 
-  it("rejects empty media, video, multi-image, >2200 chars, unsupported MIME, bad ratio, and local storage", () => {
+  it("rejects empty media, video, multi-image, >2200 chars, unsupported MIME, and local storage", () => {
     expect(() =>
       validateInstagramPublishPayload({ effectiveCaption: "No image", media: [] }),
     ).toThrow(InstagramPublishValidationError);
@@ -103,13 +141,6 @@ describe("Instagram publisher payload validation & HTTPS requirements", () => {
       validateInstagramPublishPayload({
         effectiveCaption: "SVG",
         media: [{ ...cloudinaryJpeg, mimeType: "image/svg+xml" }],
-      }),
-    ).toThrow(InstagramPublishValidationError);
-
-    expect(() =>
-      validateInstagramPublishPayload({
-        effectiveCaption: "Too tall 9:16",
-        media: [{ ...cloudinaryJpeg, width: 1080, height: 1920 }],
       }),
     ).toThrow(InstagramPublishValidationError);
 
@@ -480,5 +511,371 @@ describe("Instagram Graph API publishing flow, quota check, polling & error clas
     expect(pngBuffer.equals(originalCopy)).toBe(true);
     expect(receivedImageUrl).toContain("temp.jpg");
     expect(cleanupSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+function createIgSuccessFetch(onContainerBody?: (body: string) => void) {
+  return vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+    const s = String(url);
+    if (s.includes("/content_publishing_limit")) {
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    }
+    if (s.endsWith("/media")) {
+      onContainerBody?.(String(init?.body ?? ""));
+      return new Response(JSON.stringify({ id: "c_auto" }), { status: 200 });
+    }
+    if (s.includes("/c_auto")) {
+      return new Response(JSON.stringify({ status_code: "FINISHED" }), { status: 200 });
+    }
+    if (s.endsWith("/media_publish")) {
+      return new Response(JSON.stringify({ id: "ig_auto_1" }), { status: 200 });
+    }
+    return new Response(
+      JSON.stringify({ permalink: "https://www.instagram.com/p/AUTOADAPT/" }),
+      { status: 200 },
+    );
+  });
+}
+
+describe("Automatic Instagram feed image adaptation & optimization", () => {
+  it("accepts 1:1, 4:5, and 1.91:1 JPEGs without reading or uploading derivatives", async () => {
+    const cases = [
+      { label: "1:1 square", width: 1080, height: 1080 },
+      { label: "4:5 portrait", width: 1080, height: 1350 },
+      { label: "1.91:1 landscape", width: 1910, height: 1000 },
+    ];
+    const ig = getPlatformIntegration("INSTAGRAM");
+
+    for (const c of cases) {
+      const analysis = analyzeInstagramImageForFeed({
+        width: c.width,
+        height: c.height,
+        mimeType: "image/jpeg",
+        bytes: 150_000,
+      });
+      expect(analysis.status, c.label).toBe("original_accepted");
+      expect(analysis.statusLabel, c.label).toBe("Original format accepted");
+      expect(analysis.needsDerivative, c.label).toBe(false);
+
+      const media = { ...cloudinaryJpeg, organizationId: "org_a", width: c.width, height: c.height };
+      const validatedPayload = ig.validatePublishPayload({
+        effectiveCaption: c.label,
+        media: [media],
+      });
+      const readMedia = vi.fn();
+      const uploadPublishDerivative = vi.fn();
+      let sentBody = "";
+      const mockFetch = createIgSuccessFetch((b) => {
+        sentBody = b;
+      });
+
+      const res = await ig.publish({
+        organizationId: "org_a",
+        platformAccountId: "17841400001",
+        accessToken: "ig-secret",
+        validatedPayload,
+        media: [media],
+        readMedia,
+        uploadPublishDerivative,
+        fetchImpl: mockFetch,
+      });
+
+      expect(res.platformPostId).toBe("ig_auto_1");
+      expect(readMedia).not.toHaveBeenCalled();
+      expect(uploadPublishDerivative).not.toHaveBeenCalled();
+      expect(sentBody).toContain(encodeURIComponent(media.url));
+    }
+  });
+
+  it("center-crops 9:16 vertical JPEG to exact 4:5 (1080x1350), uploads temp JPEG, cleans up, and keeps original untouched", async () => {
+    const analysis = analyzeInstagramImageForFeed({
+      width: 1080,
+      height: 1920,
+      mimeType: "image/jpeg",
+      bytes: 200_000,
+    });
+    expect(analysis.status).toBe("auto_adapted");
+    expect(analysis.statusLabel).toBe("Automatically adapted for Instagram");
+    expect(analysis.targetPreset).toBe("portrait");
+    expect(analysis.targetRatioLabel).toBe("4:5");
+    expect(analysis.cropRegion).toEqual({ left: 0, top: 285, width: 1080, height: 1350 });
+
+    const tallJpeg = await sharp({
+      create: { width: 1080, height: 1920, channels: 3, background: { r: 15, g: 80, b: 60 } },
+    })
+      .jpeg({ quality: 90 })
+      .toBuffer();
+    const originalCopy = Buffer.from(tallJpeg);
+
+    let uploadedMeta: { width?: number; height?: number; mimeType: string; header: number[] } | null = null;
+    const cleanupSpy = vi.fn().mockResolvedValue(undefined);
+    let sentBody = "";
+    const ig = getPlatformIntegration("INSTAGRAM");
+    const media = {
+      ...cloudinaryJpeg,
+      organizationId: "org_a",
+      width: 1080,
+      height: 1920,
+      bytes: tallJpeg.length,
+    };
+
+    const validatedPayload = ig.validatePublishPayload({
+      effectiveCaption: "Vertical story adapted",
+      media: [media],
+    });
+    const res = await ig.publish({
+      organizationId: "org_a",
+      platformAccountId: "17841400001",
+      accessToken: "ig-secret",
+      validatedPayload,
+      media: [media],
+      readMedia: async () => ({ buffer: tallJpeg }),
+      uploadPublishDerivative: async (input) => {
+        const meta = await sharp(input.buffer).metadata();
+        uploadedMeta = {
+          width: meta.width,
+          height: meta.height,
+          mimeType: input.mimeType,
+          header: [...input.buffer.subarray(0, 3)],
+        };
+        return {
+          url: "https://res.cloudinary.com/demo/image/upload/v1/socialfusion/org_a/igtmp_916.jpg",
+          cleanup: cleanupSpy,
+        };
+      },
+      fetchImpl: createIgSuccessFetch((b) => {
+        sentBody = b;
+      }),
+    });
+
+    expect(res.platformPostId).toBe("ig_auto_1");
+    expect(uploadedMeta).toEqual({
+      width: 1080,
+      height: 1350,
+      mimeType: "image/jpeg",
+      header: [0xff, 0xd8, 0xff],
+    });
+    expect(sentBody).toContain("igtmp_916.jpg");
+    expect(cleanupSpy).toHaveBeenCalledTimes(1);
+    expect(tallJpeg.equals(originalCopy)).toBe(true);
+  });
+
+  it("center-crops wide panoramic JPEG (2400x800) to exact 1.91:1 (1528x800) without distortion", async () => {
+    const crop = computeInstagramFeedCropRegion({ sourceWidth: 2400, sourceHeight: 800 });
+    expect(crop.targetPreset).toBe("wide");
+    expect(crop.cropRegion).toEqual({ left: 436, top: 0, width: 1528, height: 800 });
+
+    const wideJpeg = await sharp({
+      create: { width: 2400, height: 800, channels: 3, background: { r: 30, g: 60, b: 140 } },
+    })
+      .jpeg({ quality: 90 })
+      .toBuffer();
+    const originalCopy = Buffer.from(wideJpeg);
+
+    const prepared = await prepareInstagramFeedImageBuffer({ buffer: wideJpeg });
+    expect(prepared.modified).toBe(true);
+    expect(prepared.aspectAdapted).toBe(true);
+    expect(prepared.targetPreset).toBe("wide");
+    expect(prepared.width).toBe(1528);
+    expect(prepared.height).toBe(800);
+    expect(prepared.width / prepared.height).toBeGreaterThanOrEqual(INSTAGRAM_MIN_ASPECT_RATIO);
+    expect(prepared.width / prepared.height).toBeLessThanOrEqual(INSTAGRAM_MAX_ASPECT_RATIO);
+    expect(wideJpeg.equals(originalCopy)).toBe(true);
+  });
+
+  it("converts 9:16 PNG (with alpha) and WebP inputs to valid Instagram-compatible JPEGs and cleans up", async () => {
+    const pngTall = await sharp({
+      create: { width: 540, height: 960, channels: 4, background: { r: 20, g: 120, b: 80, alpha: 0.5 } },
+    })
+      .png()
+      .toBuffer();
+    const pngCopy = Buffer.from(pngTall);
+    const pngAnalysis = analyzeInstagramImageForFeed({
+      width: 540,
+      height: 960,
+      mimeType: "image/png",
+      bytes: pngTall.length,
+    });
+    expect(pngAnalysis.status).toBe("auto_adapted");
+    expect(pngAnalysis.needsJpegOptimization).toBe(true);
+
+    const preparedPng = await prepareInstagramFeedImageBuffer({ buffer: pngTall });
+    expect(preparedPng.modified).toBe(true);
+    expect(preparedPng.aspectAdapted).toBe(true);
+    expect(preparedPng.jpegOptimized).toBe(true);
+    expect(preparedPng.width).toBe(540);
+    expect(preparedPng.height).toBe(675);
+    expect([...preparedPng.buffer.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
+    const pngMeta = await sharp(preparedPng.buffer).metadata();
+    expect(pngMeta.hasAlpha).toBe(false);
+    expect(pngTall.equals(pngCopy)).toBe(true);
+
+    const webpBuf = await sharp({
+      create: { width: 800, height: 800, channels: 3, background: { r: 90, g: 40, b: 120 } },
+    })
+      .webp({ quality: 90 })
+      .toBuffer();
+    const webpCopy = Buffer.from(webpBuf);
+    const webpAnalysis = analyzeInstagramImageForFeed({
+      width: 800,
+      height: 800,
+      mimeType: "image/webp",
+      bytes: webpBuf.length,
+    });
+    expect(webpAnalysis.status).toBe("jpeg_optimized");
+    expect(webpAnalysis.statusLabel).toBe("JPEG optimized for Instagram");
+
+    const cleanupSpy = vi.fn().mockResolvedValue(undefined);
+    let uploadedMime = "";
+    let uploadedHeader: number[] = [];
+    const ig = getPlatformIntegration("INSTAGRAM");
+    const webpMedia = {
+      ...cloudinaryJpeg,
+      organizationId: "org_a",
+      id: "m_webp",
+      name: "photo.webp",
+      mimeType: "image/webp",
+      url: "https://res.cloudinary.com/demo/image/upload/v1/socialfusion/org_a/photo.webp",
+      width: 800,
+      height: 800,
+      bytes: webpBuf.length,
+    };
+    const res = await ig.publish({
+      organizationId: "org_a",
+      platformAccountId: "17841400001",
+      accessToken: "ig-secret",
+      validatedPayload: ig.validatePublishPayload({ effectiveCaption: "WebP post", media: [webpMedia] }),
+      media: [webpMedia],
+      readMedia: async () => ({ buffer: webpBuf }),
+      uploadPublishDerivative: async (input) => {
+        uploadedMime = input.mimeType;
+        uploadedHeader = [...input.buffer.subarray(0, 3)];
+        return {
+          url: "https://res.cloudinary.com/demo/image/upload/v1/socialfusion/org_a/webp.jpg",
+          cleanup: cleanupSpy,
+        };
+      },
+      fetchImpl: createIgSuccessFetch(),
+    });
+    expect(res.platformPostId).toBe("ig_auto_1");
+    expect(uploadedMime).toBe("image/jpeg");
+    expect(uploadedHeader).toEqual([0xff, 0xd8, 0xff]);
+    expect(webpBuf.equals(webpCopy)).toBe(true);
+    expect(cleanupSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles oversized JPEG optimization, >8MB rejection, corrupt images, Cloudinary upload failures, and unknown-dimension in-range JPEGs", async () => {
+    // Oversized JPEG analysis status.
+    expect(
+      analyzeInstagramImageForFeed({
+        width: 1080,
+        height: 1080,
+        mimeType: "image/jpeg",
+        bytes: INSTAGRAM_MAX_IMAGE_BYTES + 100,
+      }),
+    ).toMatchObject({
+      status: "jpeg_optimized",
+      statusLabel: "JPEG optimized for Instagram",
+      needsJpegOptimization: true,
+      needsAspectCrop: false,
+    });
+
+    // Unshrinkable output exceeding maxOutputBytes throws ImageProcessingError("output_too_large").
+    const sampleJpeg = await sharp({
+      create: { width: 400, height: 400, channels: 3, background: { r: 200, g: 50, b: 50 } },
+    })
+      .jpeg({ quality: 95 })
+      .toBuffer();
+    await expect(
+      prepareInstagramFeedImageBuffer({ buffer: sampleJpeg, maxOutputBytes: 100 }),
+    ).rejects.toMatchObject({
+      name: ImageProcessingError.name,
+      code: "output_too_large",
+    });
+
+    // ig.publish() rejects >8MB-reported JPEG when it cannot stay under limit (no upload / no Meta fetch).
+    const ig = getPlatformIntegration("INSTAGRAM");
+    const uploadSpy = vi.fn();
+    const fetchSpy = vi.fn<typeof fetch>();
+
+    // Corrupt image processing failure -> InstagramPublishValidationError, no upload, no Meta fetch.
+    const pngMedia = {
+      ...cloudinaryJpeg,
+      organizationId: "org_a",
+      id: "m_corrupt",
+      mimeType: "image/png",
+      url: "https://res.cloudinary.com/demo/image/upload/v1/socialfusion/org_a/bad.png",
+    };
+    await expect(
+      ig.publish({
+        organizationId: "org_a",
+        platformAccountId: "17841400001",
+        accessToken: "ig-secret",
+        validatedPayload: ig.validatePublishPayload({
+          effectiveCaption: "Corrupt",
+          media: [pngMedia],
+        }),
+        media: [pngMedia],
+        readMedia: async () => ({ buffer: Buffer.from("not-an-image") }),
+        uploadPublishDerivative: uploadSpy,
+        fetchImpl: fetchSpy,
+      }),
+    ).rejects.toBeInstanceOf(InstagramPublishValidationError);
+    expect(uploadSpy).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Failed Cloudinary upload -> TRANSIENT DERIVATIVE_UPLOAD_FAILED, isUncertain: false, no Meta fetch.
+    const tallJpeg = await sharp({
+      create: { width: 360, height: 640, channels: 3, background: { r: 10, g: 20, b: 30 } },
+    })
+      .jpeg()
+      .toBuffer();
+    const tallMedia = { ...cloudinaryJpeg, organizationId: "org_a", width: 360, height: 640 };
+    await expect(
+      ig.publish({
+        organizationId: "org_a",
+        platformAccountId: "17841400001",
+        accessToken: "ig-secret",
+        validatedPayload: ig.validatePublishPayload({
+          effectiveCaption: "Upload fail",
+          media: [tallMedia],
+        }),
+        media: [tallMedia],
+        readMedia: async () => ({ buffer: tallJpeg }),
+        uploadPublishDerivative: async () => {
+          throw new Error("Cloudinary 503");
+        },
+        fetchImpl: fetchSpy,
+      }),
+    ).rejects.toMatchObject({
+      name: InstagramPublishProviderError.name,
+      retryClass: "TRANSIENT",
+      providerErrorCode: "DERIVATIVE_UPLOAD_FAILED",
+      isUncertain: false,
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Unknown dimensions on an in-range JPEG reads once to verify, skips upload, sends original URL.
+    const unknownMedia = { ...cloudinaryJpeg, organizationId: "org_a", width: null, height: null };
+    let sentBody = "";
+    const okFetch = createIgSuccessFetch((b) => {
+      sentBody = b;
+    });
+    const res = await ig.publish({
+      organizationId: "org_a",
+      platformAccountId: "17841400001",
+      accessToken: "ig-secret",
+      validatedPayload: ig.validatePublishPayload({
+        effectiveCaption: "Unknown dims",
+        media: [unknownMedia],
+      }),
+      media: [unknownMedia],
+      readMedia: async () => ({ buffer: sampleJpeg }),
+      uploadPublishDerivative: uploadSpy,
+      fetchImpl: okFetch,
+    });
+    expect(res.platformPostId).toBe("ig_auto_1");
+    expect(uploadSpy).not.toHaveBeenCalled();
+    expect(sentBody).toContain(encodeURIComponent(unknownMedia.url));
   });
 });
