@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useFormStatus } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { googleSignInAction } from "./actions";
@@ -55,8 +56,22 @@ export function GoogleSignInButton({
   }
 
   return (
-    <form action={googleSignInAction}>
-      <SubmitButton label={label} />
-    </form>
+    <div className="space-y-2.5">
+      <form action={googleSignInAction}>
+        <SubmitButton label={label} />
+      </form>
+      <p className="text-xs leading-5 text-muted-foreground">
+        When you continue with Google, SocialFusion receives your basic Google profile information
+        (name, email and account identifier) to create or sign in to your account. SocialFusion
+        does not access your Gmail, Google Drive, or Google Calendar. See our{" "}
+        <Link
+          href="/privacy"
+          className="font-medium text-primary underline underline-offset-2 hover:text-primary-hover dark:text-[#5EBE97]"
+        >
+          Privacy Policy
+        </Link>
+        .
+      </p>
+    </div>
   );
 }

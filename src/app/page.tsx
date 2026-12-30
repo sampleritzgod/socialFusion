@@ -1,6 +1,11 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight, Check, Image, MessageSquareText, ShieldCheck } from "lucide-react";
 import { PublicShell } from "@/components/public/public-shell";
+
+export const metadata: Metadata = {
+  alternates: { canonical: "/" },
+};
 
 const steps = [
   {

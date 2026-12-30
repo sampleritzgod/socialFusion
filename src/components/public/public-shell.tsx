@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Layers } from "lucide-react";
+import { siteConfig } from "@/config/site";
 
 const footerLinks = [
   { href: "/privacy", label: "Privacy" },
@@ -16,7 +17,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
             <span className="flex size-8 items-center justify-center rounded-[10px] bg-primary text-primary-foreground">
               <Layers className="size-4" aria-hidden />
             </span>
-            SocialFusion
+            {siteConfig.name}
           </Link>
           <nav aria-label="Account" className="flex items-center gap-2">
             <Link
@@ -37,7 +38,15 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
       {children}
       <footer className="border-t border-border/80">
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-5 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-8">
-          <span>SocialFusion</span>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <span>{siteConfig.name}</span>
+            <a
+              href={`mailto:${siteConfig.contactEmail}`}
+              className="hover:text-foreground hover:underline"
+            >
+              {siteConfig.contactEmail}
+            </a>
+          </div>
           <nav aria-label="Legal" className="flex flex-wrap items-center gap-x-5 gap-y-2">
             {footerLinks.map((link) => (
               <Link key={link.href} href={link.href} className="hover:text-foreground">
@@ -63,13 +72,40 @@ export function LegalPage({
   return (
     <PublicShell>
       <main className="mx-auto w-full max-w-3xl px-5 py-12 sm:px-8 sm:py-16">
-        <div className="mb-8 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-foreground">
-          Draft for review. Complete the marked business and policy details and obtain legal review
-          before using this page as a final public policy.
-        </div>
         <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{title}</h1>
         <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{description}</p>
-        <div className="mt-9 space-y-7 text-sm leading-7 text-foreground/90">{children}</div>
+        <dl className="mt-6 grid gap-3 rounded-xl border border-border bg-card p-4 text-xs sm:grid-cols-2">
+          <div>
+            <dt className="font-medium text-muted-foreground">Effective date</dt>
+            <dd className="mt-0.5 font-medium text-foreground">{siteConfig.legalEffectiveDate}</dd>
+          </div>
+          <div>
+            <dt className="font-medium text-muted-foreground">Operator</dt>
+            <dd className="mt-0.5 font-medium text-foreground">
+              {siteConfig.operatorName} ({siteConfig.operatorRole})
+            </dd>
+          </div>
+          <div>
+            <dt className="font-medium text-muted-foreground">Website</dt>
+            <dd className="mt-0.5 font-medium text-foreground">
+              <a href={siteConfig.url} className="hover:underline">
+                {siteConfig.url}
+              </a>
+            </dd>
+          </div>
+          <div>
+            <dt className="font-medium text-muted-foreground">Support &amp; privacy contact</dt>
+            <dd className="mt-0.5 font-medium text-foreground">
+              <a
+                href={`mailto:${siteConfig.contactEmail}`}
+                className="text-primary hover:underline dark:text-[#5EBE97]"
+              >
+                {siteConfig.contactEmail}
+              </a>
+            </dd>
+          </div>
+        </dl>
+        <div className="mt-9 space-y-8 text-sm leading-7 text-foreground/90">{children}</div>
       </main>
     </PublicShell>
   );
